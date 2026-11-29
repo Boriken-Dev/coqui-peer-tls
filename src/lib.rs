@@ -54,9 +54,9 @@ pub use error::{PeerError, Refusal};
 #[cfg(feature = "fields")]
 pub use fields::{CertificateFields, Name, San};
 pub use handshake::{Tls, TlsHandshake};
-#[cfg(feature = "generate")]
-pub use identity::IdentityBuilder;
 pub use identity::{Identity, PeerIdentity};
+#[cfg(feature = "generate")]
+pub use identity::{IdentityBuilder, KeyAlgorithm};
 pub use pairing::{
     EXPORTER_LABEL, PAIR_ALPN, PairConfig, PairDial, ResponderTrust, announce, pair_accept,
     pair_client_config, pair_dial, pair_server_config, random, receive_announcement,

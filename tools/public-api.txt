@@ -84,6 +84,10 @@ pub fn coqui_peer_tls::Crypto::fmt(&self, &mut core::fmt::Formatter<'_>) -> core
 impl core::str::traits::FromStr for coqui_peer_tls::Crypto
 pub type coqui_peer_tls::Crypto::Err = coqui_peer_tls::PeerError
 pub fn coqui_peer_tls::Crypto::from_str(&str) -> core::result::Result<Self, Self::Err>
+#[non_exhaustive] pub enum coqui_peer_tls::KeyAlgorithm
+pub coqui_peer_tls::KeyAlgorithm::MlDsa87
+pub coqui_peer_tls::KeyAlgorithm::P256
+pub coqui_peer_tls::KeyAlgorithm::P384
 #[non_exhaustive] pub enum coqui_peer_tls::PeerError
 pub coqui_peer_tls::PeerError::AlreadyAccepted
 pub coqui_peer_tls::PeerError::CaFile
@@ -292,6 +296,7 @@ pub fn coqui_peer_tls::Identity::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 pub struct coqui_peer_tls::IdentityBuilder
 impl coqui_peer_tls::IdentityBuilder
 pub fn coqui_peer_tls::IdentityBuilder::generate(self) -> core::result::Result<coqui_peer_tls::Identity, coqui_peer_tls::PeerError>
+pub fn coqui_peer_tls::IdentityBuilder::key_algorithm(self, coqui_peer_tls::KeyAlgorithm) -> Self
 pub fn coqui_peer_tls::IdentityBuilder::not_after(self, std::time::SystemTime) -> Self
 pub fn coqui_peer_tls::IdentityBuilder::not_before(self, std::time::SystemTime) -> Self
 pub fn coqui_peer_tls::IdentityBuilder::valid_for(self, core::time::Duration) -> Self

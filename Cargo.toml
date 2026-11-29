@@ -38,7 +38,7 @@ acl = ["dep:coqui-net-acl", "coqui-net-acl/describe"]
 platform-roots = ["dep:rustls-platform-verifier"]
 # The aws-lc-rs crypto provider (`Policy::crypto = Crypto::AwsLc`): post-quantum key exchange
 # (ML-KEM) and ML-DSA signatures. Builds AWS-LC from C: needs a C compiler (clang on Windows ARM64).
-aws-lc = ["rustls/aws_lc_rs", "webpki/aws-lc-rs"]
+aws-lc = ["rustls/aws_lc_rs", "webpki/aws-lc-rs", "rcgen?/aws_lc_rs_unstable"]
 # AWS-LC's FIPS module (the `fips-140-3-validated` cipher profile). Global: rustls's `fips` changes
 # defaults for every crate in the build. Builds aws-lc-fips-sys: needs CMake and Go, and on
 # Windows bindgen (libclang), NASM and Ninja.

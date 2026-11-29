@@ -9,7 +9,9 @@ use std::sync::Arc;
 use support::configs::{client_config_with, server_config_with};
 
 use coqui_peer::Handshake;
-use coqui_peer_tls::{CipherProfile, Identity, PeerError, Policy, TlsHandshake, TlsVersion, Trust};
+use coqui_peer_tls::{
+    CipherProfile, Identity, KeyAlgorithm, PeerError, Policy, TlsHandshake, TlsVersion, Trust,
+};
 use rustls::{Connection, SignatureScheme};
 
 const ALPN: &[u8] = b"profiles-test/1";
@@ -50,12 +52,9 @@ fn schemes(policy: &Policy) -> Vec<SignatureScheme> {
 
 /// A P-384 identity, as the CNSA profiles need.
 fn p384() -> Identity {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).expect("a key");
-    let certificate = rcgen::CertificateParams::new(vec!["coqui-peer.invalid".to_owned()])
-        .expect("parameters")
-        .self_signed(&key)
-        .expect("a certificate");
-    Identity::from_pem(&format!("{}{}", certificate.pem(), key.serialize_pem()))
+    Identity::builder()
+        .key_algorithm(KeyAlgorithm::P384)
+        .generate()
         .expect("an identity")
 }
 
@@ -183,9 +182,39 @@ fn cnsa_1_refuses_a_p256_only_peer_and_meets_a_p384_one() -> Result<(), PeerErro
         session.negotiated_cipher_suite().map(|suite| suite.suite()),
         Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
     );
-    // A generated (P-256) identity cannot sign for it.
+    // A generated P-256 identity, the default, cannot sign for it; a generated P-384 one can.
     let generated = Identity::generate()?;
     assert!(connect(&cnsa, &generated, &cnsa, &client).is_err());
+    let explicit = Identity::builder()
+        .key_algorithm(KeyAlgorithm::P256)
+        .generate()?;
+    assert!(connect(&cnsa, &explicit, &cnsa, &client).is_err());
+    let (server, client) = (p384(), p384());
+    connect(&cnsa, &server, &cnsa, &client)?;
+    Ok(())
+}
+
+/// The curve OID of a certificate's key, in dotted form.
+fn curve(identity: &Identity) -> String {
+    let (_, certificate) =
+        x509_parser::parse_x509_certificate(identity.certificate_der()).expect("a certificate");
+    let parameters = certificate
+        .public_key()
+        .algorithm
+        .parameters
+        .as_ref()
+        .expect("a curve");
+    parameters.as_oid().expect("an OID").to_id_string()
+}
+
+#[test]
+fn generate_and_the_builder_default_make_a_p256_key() -> Result<(), PeerError> {
+    const P256: &str = "1.2.840.10045.3.1.7";
+    const P384: &str = "1.3.132.0.34";
+    assert_eq!(KeyAlgorithm::default(), KeyAlgorithm::P256);
+    assert_eq!(curve(&Identity::generate()?), P256);
+    assert_eq!(curve(&Identity::builder().generate()?), P256);
+    assert_eq!(curve(&p384()), P384);
     Ok(())
 }
 
@@ -297,6 +326,25 @@ mod aws_lc {
         );
         // A P-384 identity cannot sign for it.
         assert!(connect(&cnsa, &p384(), &cnsa, &client).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn generated_ml_dsa_87_identities_connect_under_cnsa_2() -> Result<(), PeerError> {
+        let generate = || {
+            Identity::builder()
+                .key_algorithm(KeyAlgorithm::MlDsa87)
+                .generate()
+        };
+        let cnsa = on_aws_lc(&[CipherProfile::Cnsa2]);
+        let (server, client) = (generate()?, generate()?);
+        connect(&cnsa, &server, &cnsa, &client)?;
+        // The default key cannot sign for it.
+        assert!(connect(&cnsa, &Identity::generate()?, &cnsa, &client).is_err());
+        // The key survives its PEM form.
+        let again = Identity::from_pem(&server.to_pem()?)?;
+        assert_eq!(again.fingerprint(), server.fingerprint());
+        connect(&cnsa, &again, &cnsa, &client)?;
         Ok(())
     }
 }

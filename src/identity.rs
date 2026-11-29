@@ -241,12 +241,48 @@ impl Identity {
 /// validity period is at most 14 days, use `valid_for(Duration::from_secs(14 * 86_400))` at most
 /// and replace the identity before it expires; a peer whose clock runs behind sees it as not yet
 /// valid, so an earlier `not_before`, within the same 14 days, covers that.
+///
+/// The key algorithm is [`key_algorithm`](Self::key_algorithm); the default is ECDSA P-256.
 #[cfg(feature = "generate")]
 #[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct IdentityBuilder {
     not_before: Option<SystemTime>,
     end: Option<End>,
+    algorithm: KeyAlgorithm,
+}
+
+/// The key algorithm of a generated identity, chosen with
+/// [`IdentityBuilder::key_algorithm`].
+///
+/// P-256 is the default: it is what [`Identity::generate`] and
+/// [`Identity::open_or_create`] make. The CNSA profiles need more: `cnsa-1.0` P-384,
+/// `cnsa-2.0` ML-DSA-87.
+#[cfg(feature = "generate")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum KeyAlgorithm {
+    /// ECDSA over P-256 with SHA-256.
+    #[default]
+    P256,
+    /// ECDSA over P-384 with SHA-384.
+    P384,
+    /// ML-DSA-87 (FIPS 204). Only with the `aws-lc` feature; a peer uses it with
+    /// [`Crypto::AwsLc`](crate::Crypto::AwsLc), as ring has no ML-DSA.
+    #[cfg(feature = "aws-lc")]
+    MlDsa87,
+}
+
+#[cfg(feature = "generate")]
+impl KeyAlgorithm {
+    fn signature(self) -> &'static rcgen::SignatureAlgorithm {
+        match self {
+            Self::P256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+            Self::P384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+            #[cfg(feature = "aws-lc")]
+            Self::MlDsa87 => &rcgen::PKCS_ML_DSA_87,
+        }
+    }
 }
 
 /// Where the validity ends.
@@ -275,6 +311,12 @@ impl IdentityBuilder {
     /// Replaces [`not_after`](Self::not_after).
     pub fn valid_for(mut self, validity: Duration) -> Self {
         self.end = Some(End::After(validity));
+        self
+    }
+
+    /// The key algorithm. Default [`KeyAlgorithm::P256`].
+    pub fn key_algorithm(mut self, algorithm: KeyAlgorithm) -> Self {
+        self.algorithm = algorithm;
         self
     }
 
@@ -318,7 +360,7 @@ impl IdentityBuilder {
         {
             return Err(PeerError::Certificate);
         }
-        Identity::generate_from(parameters)
+        Identity::generate_from(parameters, self.algorithm)
     }
 }
 
@@ -335,7 +377,7 @@ impl Identity {
     ///
     /// [`PeerError::Certificate`] when key generation fails.
     pub fn generate() -> Result<Self, PeerError> {
-        Self::generate_from(Self::parameters()?)
+        Self::generate_from(Self::parameters()?, KeyAlgorithm::default())
     }
 
     /// A builder for a self-signed identity with a validity window of your own; see
@@ -357,8 +399,12 @@ impl Identity {
         Ok(parameters)
     }
 
-    fn generate_from(parameters: rcgen::CertificateParams) -> Result<Self, PeerError> {
-        let key = rcgen::KeyPair::generate().map_err(|_| PeerError::Certificate)?;
+    fn generate_from(
+        parameters: rcgen::CertificateParams,
+        algorithm: KeyAlgorithm,
+    ) -> Result<Self, PeerError> {
+        let key = rcgen::KeyPair::generate_for(algorithm.signature())
+            .map_err(|_| PeerError::Certificate)?;
         let certificate = parameters
             .self_signed(&key)
             .map_err(|_| PeerError::Certificate)?;
