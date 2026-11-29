@@ -7,7 +7,7 @@ package and is self-contained. Development documentation lives with the source a
 
 | Feature | Adds | Needed for | Default |
 | --- | --- | --- | --- |
-| `generate` | `rcgen`, `time` | `Identity::generate`, `Identity::builder`, `IdentityBuilder`, `open_or_create` | off |
+| `generate` | `rcgen`, `time` | `Identity::generate`, `Identity::builder`, `IdentityBuilder`, `KeyAlgorithm`, `open_or_create` | off |
 | `fields` | `x509-parser` | `CertificateFields`, `Name`, `San` | off |
 | `ca` | `fields`, `globset` | `Trust::Ca`, `Trust::PinnedOrCa`, `CaPolicy` | off |
 | `tokio` | `tokio` (`net`, `io-util`, `time`), `tokio-rustls`, `coqui-peer/tokio` | module `asynch` | off |
@@ -69,15 +69,17 @@ impl Identity {
     // subjectKeyIdentifier, basicConstraints CA:FALSE
     pub fn generate() -> Result<Identity, PeerError>;                 // rcgen's default validity (decades)
     pub fn builder() -> IdentityBuilder;                               // a validity window of your own
-    pub fn open_or_create(path: &Path) -> Result<Identity, PeerError>;
+    pub fn open_or_create(path: &Path) -> Result<Identity, PeerError>;  // always P-256; an existing file is read as it is
 }
 #[must_use] pub struct IdentityBuilder;   // Clone, Debug, Default
 impl IdentityBuilder {
     pub fn not_before(self, SystemTime) -> Self;     // default: rcgen's
     pub fn not_after(self, SystemTime) -> Self;      // the end of the validity, as valid_for: the last one called wins
     pub fn valid_for(self, Duration) -> Self;        // from not_before, from now when unset
+    pub fn key_algorithm(self, KeyAlgorithm) -> Self;   // default P256; see KeyAlgorithm
     pub fn generate(self) -> Result<Identity, PeerError>;
 }
+#[non_exhaustive] pub enum KeyAlgorithm { P256 /* default */, P384, MlDsa87 /* feature aws-lc */ }   // Debug, Clone, Copy, PartialEq, Eq, Hash, Default
 pub struct PeerIdentity { pub fingerprint: PeerId, pub certificate: Vec<u8> }   // DER
 ```
 
@@ -362,10 +364,10 @@ handshake signatures). Profiles and the provider are choices, not non-default se
   rustls; the draft does not use it); whether AWS-LC's certificate covers ML-KEM hybrids and
   ML-DSA is unconfirmed, so a `fips-140-3-validated` + `cnsa-2.0` build the module does not
   report FIPS is refused as usual.
-- **Identities**: generated ones are ECDSA P-256 made with ring, outside any FIPS module, and
-  neither CNSA profile accepts them: bring a P-384 or RSA-3072 identity for `cnsa-1.0`, an
-  ML-DSA-87 one (with its ML-DSA-87 CA chain) for `cnsa-2.0`, and a validated deployment brings
-  its own. `Identity::from_pem` loads a key ring cannot (ML-DSA) when `aws-lc` is on.
+- **Identities**: generated ones are ECDSA P-256 by default, outside any FIPS module, and
+  neither CNSA profile accepts that: `Identity::builder().key_algorithm(KeyAlgorithm::P384)` makes one
+  for `cnsa-1.0`, `KeyAlgorithm::MlDsa87` (with `aws-lc`) one for `cnsa-2.0` (a CA chain for either is
+  your own), and a validated deployment brings its own. `Identity::from_pem` loads a key ring cannot (ML-DSA) when `aws-lc` is on.
 
 ### Settings as data
 

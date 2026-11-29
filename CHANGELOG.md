@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Trust` converts into it). `Identity::builder()` (`not_before`, `not_after`, `valid_for`, then
   `generate()`) does the same for a generated identity; `valid_for` and `not_after` set one end,
   and the last called wins.
+- `IdentityBuilder::key_algorithm(KeyAlgorithm)` chooses the key of a generated identity: `P256`
+  (default, what `Identity::generate` and `open_or_create` make), `P384` (`cnsa-1.0`) and, with
+  `aws-lc`, `MlDsa87` (`cnsa-2.0`). `KeyAlgorithm` is `#[non_exhaustive]`.
 - `TlsSettings { alpn, policy }`, `Policy` and `PairConfig` derive `coqui_builder::Describe` in every
   build, so a `coqui_builder::Partial` of each is filled from text (coqui-builder's `serde` feature
   reads TOML, JSON and the other serde formats; `Env` reads the environment) and built, with the

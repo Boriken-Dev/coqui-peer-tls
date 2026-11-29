@@ -171,8 +171,9 @@ what it claims:
 | `cnsa-1.0` | CNSSP 15 / RFC 9151 as far as rustls goes: AES-256-GCM, P-384, SHA-384. |
 | `cnsa-2.0` | CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256) in the shape of draft-becker-cnsa2-tls-profile-05; needs `crypto = "aws-lc"`. |
 
-The CNSA profiles need an identity of your own (P-384 or RSA 3072+, or ML-DSA-87): generated
-identities are P-256. The crate's API header lists every algorithm and what each profile does
+The CNSA profiles need a P-384 or ML-DSA-87 identity (or RSA 3072+ of your own): a generated
+identity is P-256 unless `Identity::builder().key_algorithm(KeyAlgorithm::P384)` (or `MlDsa87`, with
+`aws-lc`) says otherwise. The crate's API header lists every algorithm and what each profile does
 not meet.
 
 Session resumption is off in every preset: rustls does not check the peer's certificate again
@@ -215,6 +216,7 @@ One builder per configuration, the settings named for what they are, then `build
 | a stream that cannot name its addresses | `accept(config, Addressed::new(io, source).local(local))` |
 | a pairing configuration | `PairConfig::default()`, then assign `alpn`, `timeout` or `policy` |
 | a generated identity with a validity window | `Identity::builder().valid_for(..).generate()`, or `.not_before(..).not_after(..)` |
+| a generated identity with another key | `Identity::builder().key_algorithm(KeyAlgorithm::P384).generate()`; `MlDsa87` with `aws-lc` |
 
 Each configuration builder has `.alpn(..)` and `.policy(..)` (the keys of `TlsSettings`, set by name),
 and `.fill(Partial<TlsSettings>)` and `.fill_from(&mut source)` for a file or the environment; the last
