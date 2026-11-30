@@ -196,15 +196,25 @@ pub enum Refusal {
     /// local address a rule with a destination or port needs, is unknown: the list is not
     /// decided, and the connection is refused.
     AddressUnknown,
+    /// The two sides authenticate with different certificate types: one with X.509
+    /// certificates, the other with raw public keys (RFC 7250). The side that finds out ends the
+    /// handshake with this refusal and the other sees the `handshake_failure` alert. A server
+    /// that serves both picks its configuration from the `ClientHello`
+    /// ([`offers_raw_public_key`](crate::offers_raw_public_key)).
+    CertificateType,
 }
 
 impl Refusal {
-    /// The refusal inside `error`, when one of this crate's verifiers produced it.
+    /// The refusal inside `error`, when one of this crate's verifiers produced it, or the
+    /// certificate type extensions of the two sides disagree.
     pub fn from_rustls(error: &rustls::Error) -> Option<Self> {
         match error {
             rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) => {
                 other.0.downcast_ref::<Self>().copied()
             }
+            rustls::Error::PeerIncompatible(
+                rustls::PeerIncompatible::IncorrectCertificateTypeExtension,
+            ) => Some(Self::CertificateType),
             _ => None,
         }
     }
@@ -233,6 +243,9 @@ impl fmt::Display for Refusal {
             Self::PeerDenied { .. } => "access control list denies the client's certificate",
             Self::AddressUnknown => {
                 "access control list needs the connection's addresses, which are unknown"
+            }
+            Self::CertificateType => {
+                "peer authenticates with another certificate type (X.509 or raw public key)"
             }
         })
     }

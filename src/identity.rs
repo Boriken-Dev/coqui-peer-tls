@@ -24,8 +24,18 @@ use coqui_peer::pem;
 pub struct PeerIdentity {
     /// The certificate's fingerprint.
     pub fingerprint: PeerId,
-    /// The certificate, DER encoded.
+    /// The certificate, DER encoded; with a raw public key (see
+    /// [`CertificateType`](crate::CertificateType)), the `SubjectPublicKeyInfo`, DER encoded.
     pub certificate: Vec<u8>,
+}
+
+impl PeerIdentity {
+    /// Whether this peer authenticated with a raw public key (RFC 7250), so
+    /// [`certificate`](Self::certificate) holds its `SubjectPublicKeyInfo`, and its
+    /// [`fingerprint`](Self::fingerprint) is the id of that.
+    pub fn is_raw_public_key(&self) -> bool {
+        crate::x509::is_public_key_info(&self.certificate)
+    }
 }
 
 impl fmt::Debug for PeerIdentity {
@@ -49,6 +59,7 @@ impl fmt::Debug for PeerIdentity {
 pub struct Identity {
     fingerprint: PeerId,
     certificate: CertificateDer<'static>,
+    public_key: Vec<u8>,
     intermediates: Vec<CertificateDer<'static>>,
     key: PrivateKeyDer<'static>,
 }
@@ -67,6 +78,7 @@ impl Clone for Identity {
         Self {
             fingerprint: self.fingerprint,
             certificate: self.certificate.clone(),
+            public_key: self.public_key.clone(),
             intermediates: self.intermediates.clone(),
             key: self.key.clone_key(),
         }
@@ -129,9 +141,13 @@ impl Identity {
             return Err(PeerError::Certificate);
         }
         let certificate = certificates.remove(0);
+        let public_key = crate::x509::subject_public_key_info(certificate.as_ref())
+            .map_err(|_| PeerError::Certificate)?
+            .to_vec();
         Ok(Self {
             fingerprint: PeerId::of(certificate.as_ref()),
             certificate,
+            public_key,
             intermediates: certificates,
             key,
         })
@@ -192,6 +208,54 @@ impl Identity {
     /// The certificate, DER encoded.
     pub fn certificate_der(&self) -> &[u8] {
         self.certificate.as_ref()
+    }
+
+    /// The certificate's `SubjectPublicKeyInfo`, DER encoded: what this side sends when the
+    /// policy's [`certificate`](crate::Policy::certificate) is
+    /// [`RawPublicKey`](crate::CertificateType::RawPublicKey).
+    pub fn public_key_der(&self) -> &[u8] {
+        &self.public_key
+    }
+
+    /// The id of the [`public_key_der`](Self::public_key_der) (SHA-256): what a peer pins when
+    /// it authenticates this side by its raw public key.
+    pub fn public_key_fingerprint(&self) -> PeerId {
+        PeerId::of(&self.public_key)
+    }
+
+    /// This identity as a remote peer sees it after a raw-public-key handshake.
+    pub fn raw_peer_identity(&self) -> PeerIdentity {
+        PeerIdentity {
+            fingerprint: self.public_key_fingerprint(),
+            certificate: self.public_key.clone(),
+        }
+    }
+
+    /// The key as a raw-public-key resolver presents it: the `SubjectPublicKeyInfo` in place of
+    /// a certificate, with the private key loaded by `provider`.
+    ///
+    /// # Errors
+    ///
+    /// [`PeerError::Certificate`] when `provider` cannot load the key, or loads one whose public
+    /// key is not the certificate's.
+    pub(crate) fn raw_public_key(
+        &self,
+        provider: &rustls::crypto::CryptoProvider,
+    ) -> Result<Arc<rustls::sign::CertifiedKey>, PeerError> {
+        let key = provider
+            .key_provider
+            .load_private_key(self.key.clone_key())
+            .map_err(|_| PeerError::Certificate)?;
+        if key
+            .public_key()
+            .is_some_and(|public| public.as_ref() != self.public_key.as_slice())
+        {
+            return Err(PeerError::Certificate);
+        }
+        Ok(Arc::new(rustls::sign::CertifiedKey::new(
+            vec![CertificateDer::from(self.public_key.clone())],
+            key,
+        )))
     }
 
     /// The intermediates presented after the certificate, DER encoded, in order; none for an
