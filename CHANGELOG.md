@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **TLS raw public keys (RFC 7250).** `Policy::certificate` (`CertificateType::{X509, RawPublicKey}`,
+  text `x509` / `raw_public_key`, `x509` in every preset) makes the peers of a configuration authenticate
+  with their `SubjectPublicKeyInfo` instead of a certificate, negotiated with the `server_certificate_type`
+  and `client_certificate_type` extensions in both directions. A peer is pinned by the SHA-256 id of its key
+  (`Identity::public_key_der`, `public_key_fingerprint`, `raw_peer_identity`), kept in the trust store as
+  `KeyMaterial { method: "tls", label: "PUBLIC KEY" }` (`public_key_key`,
+  `TrustStoreExt::{accept_public_key, record_waiting_public_key}`; store format v3 is unchanged), and no
+  certificate dates are checked. Only pinned trust and `AnyWithKeyProof` apply (a trust needing a chain or
+  names is `PeerError::Policy`), TLS 1.3 alone is offered, and the cipher profiles bound the key through
+  their signature schemes. An X.509 peer and a raw-key peer refuse each other with the new
+  `Refusal::CertificateType`; `offers_raw_public_key(&ClientHello)` lets one port serve both. Pairing follows
+  the policy, and `announce_as` announces a successor by its key. `PeerIdentity::is_raw_public_key` tells
+  which a verified peer used.
 - **Builders.** `ServerBuilder::new()` (`identity`, `client_auth`) and `ClientBuilder::new()` (`server`,
   `identity`) build a configuration by setting name (`alpn`, `policy`, `fill`, `fill_from`), then
   `build()`; `ServerBuilder::configs()` gives the `ServerConfigs` of a listener. They are derived by
