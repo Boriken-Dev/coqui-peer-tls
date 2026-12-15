@@ -1,5 +1,5 @@
 //! Profiles and policy: what each preset negotiates, what overrides restrict, and what is
-//! reported as weaker. Run with `--all-features`.
+//! reported as non-default. Run with `--all-features`.
 #![cfg(all(feature = "generate", feature = "tokio"))]
 
 mod support;
@@ -258,6 +258,47 @@ async fn a_sha1_pin_is_accepted_only_when_the_policy_allows_it() {
     assert!(server_config_with(&server, &sha384, &[ALPN], &strict).is_ok());
 }
 
+#[tokio::test]
+async fn an_md5_pin_is_accepted_only_when_the_policy_lists_md5() {
+    let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+    let md5_pin = |identity: &Identity| {
+        Trust::Pinned(Pins::fixed([Digest::Md5.of(identity.certificate_der())]))
+    };
+    // The default policies do not list md5, and name the digest.
+    for policy in [Policy::default(), Policy::modern(), Policy::legacy()] {
+        let Err(PeerError::Policy(message)) =
+            server_config_with(&server, &md5_pin(&client), &[ALPN], &policy)
+        else {
+            panic!("an md5 pin must be refused by a policy that does not list md5");
+        };
+        assert!(message.contains("md5") && message.contains("sha256"));
+    }
+    let mut listing = Policy::default();
+    listing.pin_digests.push(Digest::Md5);
+    assert_eq!(settings(&listing), ["pin_digests"]);
+    let built = server_config_with(&server, &md5_pin(&client), &[ALPN], &listing).unwrap();
+    let Built {
+        config: client_config,
+        ..
+    } = client_config_with(&client, &md5_pin(&server), &[ALPN], &listing).unwrap();
+    assert!(exchange(built.config, client_config).await);
+    // A fingerprint's text is read with the policy's digests too.
+    let text = Digest::Md5.of(client.certificate_der()).canonical();
+    assert!(matches!(
+        Policy::default().parse_pin(&text),
+        Err(PeerError::DigestNotAllowed(Digest::Md5))
+    ));
+    assert_eq!(
+        listing.parse_pin(&text).unwrap(),
+        Digest::Md5.of(client.certificate_der())
+    );
+    assert!(listing.parse_pin(&client.fingerprint().canonical()).is_ok());
+    assert!(matches!(
+        Policy::default().parse_pin("sha256:zz"),
+        Err(PeerError::InvalidId)
+    ));
+}
+
 fn settings(policy: &Policy) -> Vec<String> {
     policy
         .non_defaults()
@@ -424,9 +465,9 @@ async fn validity_checking_can_be_switched_off_by_policy() {
         }
     };
     assert!(!run(Policy::default()).await);
-    let mut lax = Policy::modern();
-    lax.check_validity = false;
-    assert!(run(lax).await);
+    let mut unchecked = Policy::modern();
+    unchecked.check_validity = false;
+    assert!(run(unchecked).await);
 }
 
 #[test]

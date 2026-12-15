@@ -62,7 +62,13 @@ impl Pins {
             PinsKind::Fixed(pins) => {
                 // Every pin is compared, in constant time, whatever matches first.
                 let mut found = false;
-                for digest in [Digest::Sha256, Digest::Sha384, Digest::Sha512, Digest::Sha1] {
+                for digest in [
+                    Digest::Sha256,
+                    Digest::Sha384,
+                    Digest::Sha512,
+                    Digest::Sha1,
+                    Digest::Md5,
+                ] {
                     let mut ours = None;
                     for pin in pins.iter().filter(|pin| pin.digest() == digest) {
                         let ours = ours.get_or_insert_with(|| digest.of(der));

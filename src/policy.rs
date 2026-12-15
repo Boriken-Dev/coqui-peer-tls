@@ -346,6 +346,17 @@ impl Policy {
         }
     }
 
+    /// Reads a pin's text with [`pin_digests`](Self::pin_digests) as the digests it may be made
+    /// with, so a policy that lists `md5` reads an MD5 fingerprint and one that does not refuses it.
+    ///
+    /// # Errors
+    ///
+    /// [`PeerError::InvalidId`] for text that is no peer id, [`PeerError::DigestNotAllowed`] for
+    /// a digest outside the list.
+    pub fn parse_pin(&self, text: &str) -> Result<PeerId, PeerError> {
+        Ok(PeerId::parse_allowing(text, &self.pin_digests)?)
+    }
+
     /// Whether this policy lets a pin use the digest of `fingerprint`.
     ///
     /// # Errors

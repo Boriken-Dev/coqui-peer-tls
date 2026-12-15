@@ -107,6 +107,7 @@ pub coqui_peer_tls::PeerError::CaFile::certificate: core::option::Option<usize>
 pub coqui_peer_tls::PeerError::CaFile::path: core::option::Option<std::path::PathBuf>
 pub coqui_peer_tls::PeerError::CaFile::read: core::option::Option<core::io::error::Error>
 pub coqui_peer_tls::PeerError::Certificate
+pub coqui_peer_tls::PeerError::DigestNotAllowed(coqui_peer::id::Digest)
 pub coqui_peer_tls::PeerError::InvalidId
 pub coqui_peer_tls::PeerError::Io(core::io::error::Error)
 pub coqui_peer_tls::PeerError::NotWaiting
@@ -116,7 +117,6 @@ pub coqui_peer_tls::PeerError::Policy(alloc::string::String)
 pub coqui_peer_tls::PeerError::Tls
 pub coqui_peer_tls::PeerError::TrustPattern
 pub coqui_peer_tls::PeerError::Unsupported
-pub coqui_peer_tls::PeerError::WeakDigest
 impl coqui_peer_tls::PeerError
 pub fn coqui_peer_tls::PeerError::pair_refusal(&self) -> core::option::Option<coqui_peer::pair::PairRefusal>
 pub fn coqui_peer_tls::PeerError::refusal(&self) -> core::option::Option<coqui_peer_tls::Refusal>
@@ -387,6 +387,7 @@ pub fn coqui_peer_tls::Policy::check_pin(&self, &coqui_peer::id::PeerId) -> core
 pub fn coqui_peer_tls::Policy::crypto_provider(&self) -> core::result::Result<alloc::sync::Arc<rustls::crypto::CryptoProvider>, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Policy::non_defaults(&self) -> alloc::vec::Vec<coqui_builder::non_default::NonDefault>
 pub fn coqui_peer_tls::Policy::non_defaults_against(&self, &Self) -> alloc::vec::Vec<coqui_builder::non_default::NonDefault>
+pub fn coqui_peer_tls::Policy::parse_pin(&self, &str) -> core::result::Result<coqui_peer::id::PeerId, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Policy::supported_cipher_suites(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Policy::supported_kx_groups(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, coqui_peer_tls::PeerError>
 impl coqui_peer_tls::Policy

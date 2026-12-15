@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use coqui_builder::Partial;
 use coqui_peer_tls::acl::{Acl, Action, IpNet, Rule};
-use coqui_peer_tls::{CipherProfile, Crypto, Policy};
+use coqui_peer_tls::{CipherProfile, Crypto, Digest, Policy};
 
 fn directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/policy")
@@ -91,14 +91,18 @@ fn a_document_names_what_differs_from_the_intermediate_preset_and_nothing_else()
     assert!(policy.allow_resumption);
     assert_eq!(policy.tls_versions.len(), 2);
     assert_eq!(policy.pin_digests.len(), 1);
+    // md5 is a digest a document may list; the presets do not.
+    let md5 = from_toml("pin_digests = [\"sha256\", \"md5\"]").unwrap();
+    assert_eq!(md5.pin_digests, [Digest::Sha256, Digest::Md5]);
+    assert!(!Policy::default().pin_digests.contains(&Digest::Md5));
     assert_eq!(from_toml("").unwrap(), Policy::default());
     for bad in [
         "policy_version = 1",
         "profile = \"modern\"",
         "surprise = 1",
         "tls_versions = [\"1.1\"]",
-        "pin_digests = [\"md5\"]",
-        "cipher_profiles = [\"lax\"]",
+        "pin_digests = [\"md4\"]",
+        "cipher_profiles = [\"nonesuch\"]",
         "waiting = { surprise = 1 }",
         "[acl]\ndefault = \"maybe\"",
     ] {

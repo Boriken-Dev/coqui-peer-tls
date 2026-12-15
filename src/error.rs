@@ -1,6 +1,7 @@
 use core::fmt;
 use std::io;
 
+use coqui_peer::Digest;
 use coqui_peer::pair::{PairRefusal, PairingError};
 
 /// Sanitized failures while loading, storing or using a peer identity. No message holds key
@@ -14,8 +15,9 @@ pub enum PeerError {
     Certificate,
     /// A TLS configuration or handshake was refused.
     Tls,
-    /// A fingerprint is an MD5 digest, which no policy allows.
-    WeakDigest,
+    /// A fingerprint is made with a digest outside the set allowed where it is read; the
+    /// variant names it.
+    DigestNotAllowed(Digest),
     /// A policy setting is invalid or unsupported; the message names it and lists what is
     /// supported. It never holds key material.
     Policy(String),
@@ -74,13 +76,19 @@ impl fmt::Display for PeerError {
                 (None, None) => formatter.write_str("holds no certificate"),
             };
         }
+        if let Self::DigestNotAllowed(digest) = self {
+            return write!(
+                formatter,
+                "fingerprint uses {digest}, which is not among the allowed digests"
+            );
+        }
         formatter.write_str(match self {
             Self::Pairing(_) => "pairing failed",
             Self::CaFile { .. } => "CA file cannot be used",
             Self::InvalidId => "peer id is invalid",
             Self::Certificate => "certificate or private key is invalid",
             Self::Tls => "TLS configuration or handshake failed",
-            Self::WeakDigest => "fingerprint is an MD5 digest, which is not supported",
+            Self::DigestNotAllowed(_) => "fingerprint digest is not allowed",
             Self::Policy(message) => message,
             Self::TrustPattern => "certificate trust pattern is invalid",
             Self::NotWaiting => "certificate is not waiting for acceptance",
@@ -102,7 +110,7 @@ impl From<coqui_peer::Error> for PeerError {
     fn from(error: coqui_peer::Error) -> Self {
         match error {
             coqui_peer::Error::InvalidId => Self::InvalidId,
-            coqui_peer::Error::WeakDigest => Self::WeakDigest,
+            coqui_peer::Error::DigestNotAllowed(digest) => Self::DigestNotAllowed(digest),
             coqui_peer::Error::UnknownDigest(_) => Self::Policy(error.to_string()),
             coqui_peer::Error::NotWaiting => Self::NotWaiting,
             coqui_peer::Error::AlreadyAccepted => Self::AlreadyAccepted,
