@@ -46,8 +46,9 @@ pub use coqui_peer::{Digest, PeerId, KeyMaterial, TrustStore, WaitingEntry, Wait
 
 The id of a certificate is `PeerId::of(der)` (SHA-256) or `Digest::Sha384.of(der)`. Text
 forms, `canonical()`, `hex()`, `to_base32_grouped()` and the parsing rules (`sha256:<hex>`, bare
-hex, colon pairs, grouped base32; MD5 is `PeerError::WeakDigest`) are the core crate's. Whether a
-policy lets a pin use a digest is a `Policy` matter.
+hex, colon pairs, grouped base32; a digest outside the allowed set is `PeerError::DigestNotAllowed(digest)`, and `"md5"`
+is named by `Digest::Md5`) are the core crate's. Which digests a pin may use is a `Policy` matter: `pin_digests`
+(MD5 is not in any preset) and `Policy::parse_pin`, which reads a pin's text with those digests allowed.
 
 ## Identity (`coqui_peer_tls::{Identity, PeerIdentity}`)
 
@@ -286,6 +287,7 @@ impl Policy {
     pub fn non_defaults(&self) -> Vec<NonDefault>;   // names are key paths: "waiting.per_source"
     pub fn non_defaults_against(&self, baseline: &Policy) -> Vec<NonDefault>;
     pub fn check_pin(&self, fingerprint: &PeerId) -> Result<(), PeerError>;
+    pub fn parse_pin(&self, text: &str) -> Result<PeerId, PeerError>;   // PeerId::parse_allowing(text, &self.pin_digests)
     pub fn check(&self) -> Result<(), PeerError>;   // what a configuration build checks, without one
     pub fn crypto_provider(&self) -> Result<Arc<CryptoProvider>, PeerError>;
     pub fn supported_cipher_suites(&self) -> Result<Vec<String>, PeerError>;   // of the provider `crypto` selects
@@ -449,7 +451,7 @@ impl TryFrom<&[u8]> for Alpn { type Error = PeerError; }   // the same, and non-
 `Policy` keys: `tls_versions` (`"1.2"`, `"1.3"`), `cipher_suites`,
 `kx_groups`, `cipher_profiles` (the profiles' text names; an unknown one is an error listing the
 known), `crypto` (`"ring"`, `"aws-lc"`), `pin_digests` (`"sha256"`, `"sha384"`, `"sha512"`,
-`"sha1"`), `check_validity`, `allow_chain_when_pinned`, `allow_resumption`, `require_ems`,
+`"sha1"`, `"md5"`), `check_validity`, `allow_chain_when_pinned`, `allow_resumption`, `require_ems`,
 `waiting` (a table: `per_source`, `total`, `rerecord`) and `acl` (see `coqui-net-acl`). A duration
 (`rerecord`, `timeout`) is read as `60`, `30s`, `250ms` or `1.5h` (a number is seconds); `[secs, nanos]` is not read.
 `PairConfig` keys: `policy`, `alpn` (text of 1 to 255 bytes), `timeout` (a duration, or `never`).
@@ -788,7 +790,7 @@ For peers in other languages. All files are UTF-8 with LF line endings.
 ## Errors
 
 ```rust
-#[non_exhaustive] pub enum PeerError { InvalidId, Certificate, Tls, WeakDigest, Policy(String),
+#[non_exhaustive] pub enum PeerError { InvalidId, Certificate, Tls, DigestNotAllowed(Digest), Policy(String),
     TrustPattern, NotWaiting, AlreadyAccepted, Path, Unsupported, Pairing(pair::PairingError), Io(io::Error),
     CaFile { path: Option<PathBuf>, certificate: Option<usize>, read: Option<io::Error> } }
 impl PeerError { pub fn refusal(&self) -> Option<Refusal>; pub fn pair_refusal(&self) -> Option<pair::PairRefusal>; }
