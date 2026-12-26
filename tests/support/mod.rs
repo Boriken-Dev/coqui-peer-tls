@@ -21,3 +21,13 @@ pub fn vector(name: &str) -> String {
 pub fn stored(pem: &str) -> String {
     pem.replace(PEM[0], STORED[0]).replace(PEM[1], STORED[1])
 }
+
+/// A handshake's kind, one that made its keys anew told only from a resumed one: some rustls versions
+/// ask for a second hello when the server prefers another key exchange group than the client's first.
+pub fn kind(of: rustls::HandshakeKind) -> rustls::HandshakeKind {
+    use rustls::HandshakeKind;
+    match of {
+        HandshakeKind::FullWithHelloRetryRequest => HandshakeKind::Full,
+        other => other,
+    }
+}

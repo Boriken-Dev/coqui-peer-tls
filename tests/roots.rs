@@ -22,6 +22,8 @@ use rcgen::{
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, HandshakeKind, ServerConfig, ServerConnection, StreamOwned};
 
+use support::kind;
+
 /// A root CA and the leaves it issues.
 struct Ca {
     root: Certificate,
@@ -85,7 +87,7 @@ fn serve(
                 stream.read_exact(&mut ping)?;
                 stream.write_all(&ping)?;
                 stream.flush()?;
-                Ok(stream.conn.handshake_kind().unwrap())
+                Ok(kind(stream.conn.handshake_kind().unwrap()))
             })
             .collect()
     });
@@ -105,7 +107,7 @@ fn ping(
     let mut back = [0u8; 4];
     stream.read_exact(&mut back).map_err(PeerError::Io)?;
     assert_eq!(&back, b"ping");
-    Ok((peer, stream.conn.handshake_kind().unwrap()))
+    Ok((peer, kind(stream.conn.handshake_kind().unwrap())))
 }
 
 fn client(trust: &Trust) -> Arc<ClientConfig> {

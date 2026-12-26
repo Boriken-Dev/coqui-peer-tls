@@ -10,6 +10,8 @@ use coqui_peer::Handshake;
 use coqui_peer_tls::{Identity, PeerError, Policy, TlsHandshake, Trust};
 use rustls::{Connection, HandshakeKind};
 
+use support::kind;
+
 const ALPN: &[u8] = b"connection-test/1";
 
 fn at(text: &str) -> std::net::SocketAddr {
@@ -57,7 +59,7 @@ fn two_connections_from_one_base_share_their_sessions() -> Result<(), PeerError>
             TlsHandshake::server(connection.config(), None)?,
             TlsHandshake::client(Arc::clone(&client_config))?,
         )?;
-        kinds.push(session.handshake_kind());
+        kinds.push(session.handshake_kind().map(kind));
     }
     assert_eq!(
         kinds,
@@ -81,7 +83,7 @@ fn connections_from_separate_bases_do_not_resume() -> Result<(), PeerError> {
             TlsHandshake::server(connection.config(), None)?,
             TlsHandshake::client(Arc::clone(&client_config))?,
         )?;
-        kinds.push(session.handshake_kind());
+        kinds.push(session.handshake_kind().map(kind));
     }
     assert_eq!(
         kinds,
@@ -110,7 +112,7 @@ fn without_resumption_no_connection_resumes() -> Result<(), PeerError> {
             TlsHandshake::server(connection.config(), None)?,
             TlsHandshake::client(Arc::clone(&client_config))?,
         )?;
-        kinds.push(session.handshake_kind());
+        kinds.push(session.handshake_kind().map(kind));
     }
     assert_eq!(
         kinds,

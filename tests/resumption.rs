@@ -16,6 +16,8 @@ use coqui_peer_tls::{
 use rustls::{ClientConfig, HandshakeKind, ServerConfig};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use support::kind;
+
 const ALPN: &[u8] = b"resumption-test/1";
 
 /// A handshake and an echo; the kind of handshake each side saw, or its error.
@@ -35,14 +37,14 @@ async fn link(
         stream.read_exact(&mut ping).await.map_err(PeerError::Io)?;
         stream.write_all(&ping).await.map_err(PeerError::Io)?;
         stream.flush().await.map_err(PeerError::Io)?;
-        Ok(stream.get_ref().1.handshake_kind().unwrap())
+        Ok(kind(stream.get_ref().1.handshake_kind().unwrap()))
     });
     let dialed = async {
         let (mut stream, _) = asynch::dial(client.clone(), near).await?;
         stream.write_all(b"ping").await.map_err(PeerError::Io)?;
         let mut pong = [0u8; 4];
         stream.read_exact(&mut pong).await.map_err(PeerError::Io)?;
-        Ok(stream.get_ref().1.handshake_kind().unwrap())
+        Ok(kind(stream.get_ref().1.handshake_kind().unwrap()))
     }
     .await;
     (accepting.await.unwrap(), dialed)
@@ -217,13 +219,13 @@ async fn link_server_tls(
         stream.read_exact(&mut ping).await.unwrap();
         stream.write_all(&ping).await.unwrap();
         stream.flush().await.unwrap();
-        stream.get_ref().1.handshake_kind().unwrap()
+        kind(stream.get_ref().1.handshake_kind().unwrap())
     });
     let (mut stream, _) = asynch::dial(client.clone(), near).await.unwrap();
     stream.write_all(b"ping").await.unwrap();
     let mut pong = [0u8; 4];
     stream.read_exact(&mut pong).await.unwrap();
-    let dialed = stream.get_ref().1.handshake_kind().unwrap();
+    let dialed = kind(stream.get_ref().1.handshake_kind().unwrap());
     (accepting.await.unwrap(), dialed)
 }
 
