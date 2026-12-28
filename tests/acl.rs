@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use support::configs::{
     TrustVerifiers, accept_from, client_config, client_config_without_identity, server_config_with,
     server_config_with_verifier, server_configs,
@@ -44,7 +45,12 @@ fn serve(config: ServerConfig) -> (SocketAddr, JoinHandle<Result<PeerIdentity, P
     let address = listener.local_addr().expect("an address");
     let served = thread::spawn(move || {
         let (socket, _) = listener.accept().map_err(PeerError::Io)?;
-        let (mut stream, peer) = accept(Arc::new(config), socket)?;
+        let mut kept = socket.try_clone().map_err(PeerError::Io)?;
+        let (mut stream, peer) = accept(Arc::new(config), socket).inspect_err(|_| {
+            // Windows resets a socket closed with bytes unread, and the client then loses the alert.
+            let _ = kept.set_read_timeout(Some(Duration::from_secs(10)));
+            let _ = std::io::copy(&mut kept, &mut std::io::sink());
+        })?;
         let mut ping = [0u8; 4];
         stream.read_exact(&mut ping).map_err(PeerError::Io)?;
         stream.write_all(&ping).map_err(PeerError::Io)?;
