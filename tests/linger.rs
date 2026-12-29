@@ -130,6 +130,32 @@ mod tokio_streams {
         serve_and_dial(With::Hello).await;
     }
 
+    /// Else the first stranger refused would choose when the server panics.
+    #[test]
+    fn async_without_a_timer_any_connection_panics() {
+        for with in [With::Config, With::Hello] {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let (config, _) = refusing();
+            let (io, client) = tokio::io::duplex(64);
+            // Gone before it said a word, so nothing is refused and nothing lingers.
+            drop(client);
+            let io = Addressed::new(io, "192.0.2.1:9".parse().unwrap());
+            let accepting = std::panic::AssertUnwindSafe(|| {
+                runtime.block_on(async {
+                    match with {
+                        With::Config => asynch::accept(config.clone(), io).await.map(|_| ()),
+                        With::Hello => asynch::accept_with(io, |_| config.clone())
+                            .await
+                            .map(|_| ()),
+                    }
+                })
+            });
+            assert!(std::panic::catch_unwind(accepting).is_err());
+        }
+    }
+
     async fn given_back_async(
         with: With,
         client: impl FnOnce(Refusing) + Send + 'static,

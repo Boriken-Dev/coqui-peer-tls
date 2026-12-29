@@ -648,8 +648,8 @@ connection on before dropping it.
   shuts the write half and sets the read timeout, which is left changed). Any other stream,
   `Addressed` without `with_half_close` included, is dropped at once and never read unbounded.
 - Async: any stream; `shutdown` ends the sending half. It needs the runtime's timer
-  (`enable_time` / `enable_all`) and panics without one, so `asynch::accept` and `accept_with`
-  do too, when they refuse a peer.
+  (`enable_time` / `enable_all`) and panics without one; `asynch::accept` and `accept_with`
+  do so before they judge a peer, whoever connects.
 - A host that drives `TlsHandshake` or rustls itself sends the alert and reads on itself.
 
 `ClientAuth::Verifier` and `ServerAuth::Verifier` build exactly what the trust builds (the
@@ -891,8 +891,8 @@ key material; only `CaFile` names a path, the file it could not use.
 ## Gotchas
 
 - `accept`, `accept_with` and the pairing responders return a refusal up to `Linger::wait` (1 s)
-  late when the peer does not close. `asynch::accept` and `accept_with` panic on a refusal
-  in a runtime without a timer.
+  late when the peer does not close. `asynch::accept` and `accept_with` panic in a
+  runtime without a timer.
 - A stream that cannot half-close (an `Addressed` one without `with_half_close`, a type of your
   own without `PeerAddr::half_close`) is dropped at once when refused, and on Windows its peer may
   read a reset and not the alert.

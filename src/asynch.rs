@@ -144,8 +144,8 @@ async fn scoped_poll<F: Future>(
 ///
 /// # Panics
 ///
-/// When it refuses a peer on a runtime without a timer (`enable_time` or `enable_all`), which
-/// lingering uses; [`accept_with`] too.
+/// On a runtime without a timer (`enable_time` or `enable_all`), which lingering uses, whoever
+/// connects; [`accept_with`] too.
 ///
 /// # Errors
 ///
@@ -158,6 +158,7 @@ pub async fn accept<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
 {
+    needs_timer();
     match accept_or_return(config, io).await {
         Ok(accepted) => Ok(accepted),
         Err(refused) => Err(refused.linger(Linger::default()).await),
@@ -207,6 +208,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> {
         }
         self.error
     }
+}
+
+/// Panics on a runtime without a timer, before a peer is judged: otherwise the first one refused
+/// would choose the moment.
+#[track_caller]
+fn needs_timer() {
+    drop(tokio::time::sleep(Duration::ZERO));
 }
 
 /// Ends the sending half of `stream`, reads on within `limits` and drops it.
@@ -299,6 +307,7 @@ pub async fn accept_with<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
 {
+    needs_timer();
     match accept_with_or_return(io, select).await {
         Ok(accepted) => Ok(accepted),
         Err(refused) => Err(refused.linger(Linger::default()).await),
