@@ -1,6 +1,8 @@
 //! Async dial and accept over `tokio-rustls`, for any `AsyncRead + AsyncWrite` stream.
 
 use alloc::sync::Arc;
+use alloc::vec;
+use core::fmt;
 use core::net::SocketAddr;
 
 use core::pin::Pin;
@@ -8,7 +10,7 @@ use core::task::{Context, Poll};
 use rustls::pki_types::ServerName;
 use rustls::server::ClientHello;
 use rustls::{ClientConfig, ServerConfig};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio_rustls::{TlsConnector, client, server};
 
 use core::time::Duration;
@@ -23,6 +25,7 @@ use coqui_peer::{PeerId, TrustStore};
 use crate::error::PeerError;
 use crate::error::Refusal;
 use crate::identity::{Identity, PeerIdentity};
+use crate::linger::{Linger, alerted};
 use crate::pairing::{PairConfig, ResponderTrust, ends, left, sooner};
 use crate::policy::CertificateType;
 use crate::source::scoped;
@@ -129,6 +132,16 @@ async fn scoped_poll<F: Future>(
 /// A peer that proved its key and is refused by a store-backed pin set is recorded as waiting
 /// under the address of `io`.
 ///
+/// # A refused client
+///
+/// In TLS 1.3 a client has finished its handshake, and may have written, before the server
+/// judges its certificate. So that it still reads the alert, a connection this side ends with
+/// one is read on before it is dropped, as [`Refused::linger`] does under [`Linger::default`],
+/// and this call completes only then. A client that behaves closes at once, so that is one
+/// round trip; one that does not holds the call for up to a second. A server for many strangers
+/// runs it on a task for each connection, or takes the stream back with [`accept_or_return`]
+/// and lingers elsewhere. Lingering needs the runtime's timer (`enable_time`).
+///
 /// # Errors
 ///
 /// [`PeerError::Io`] when the handshake fails; [`PeerError::refusal`] says why this side
@@ -137,6 +150,88 @@ pub async fn accept<S>(
     config: Arc<ServerConfig>,
     io: S,
 ) -> Result<(server::TlsStream<S>, PeerIdentity), PeerError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
+{
+    match accept_or_return(config, io).await {
+        Ok(accepted) => Ok(accepted),
+        Err(refused) => Err(refused.linger(Linger::default()).await),
+    }
+}
+
+/// A connection [`accept_or_return`] or [`accept_with_or_return`] did not accept: why, and the
+/// stream, which is then the caller's.
+#[non_exhaustive]
+pub struct Refused<S> {
+    /// Why, as [`accept`] reports it.
+    pub error: PeerError,
+    /// The stream given to be accepted, not closed: what the other side sent and the handshake
+    /// did not take is still to be read from it. `None` when there is none to give.
+    ///
+    /// Dropping it with bytes unread can reset the connection before the other side has read
+    /// why; [`linger`](Refused::linger) does not.
+    pub stream: Option<S>,
+}
+
+impl<S> fmt::Debug for Refused<S> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Refused")
+            .field("error", &self.error)
+            .field("stream", &self.stream.is_some())
+            .finish()
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> {
+    /// Lets the other side read why it was refused, then drops the stream: ends the sending
+    /// half (`shutdown`) and reads, and throws away, what arrives until the other side closes or
+    /// `limits` are reached. An error while lingering ends it and is not reported. It needs the
+    /// runtime's timer (`enable_time`).
+    ///
+    /// The stream is only dropped, unread, when this side sent no alert (the transport failed,
+    /// or the other side sent one) or when `limits` are none.
+    pub async fn linger(self, limits: Linger) -> PeerError {
+        if let Some(stream) = self.stream
+            && alerted(&self.error)
+        {
+            drain(stream, limits).await;
+        }
+        self.error
+    }
+}
+
+/// Ends the sending half of `stream`, reads on within `limits` and drops it.
+async fn drain<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, limits: Linger) {
+    if limits.is_none() {
+        return;
+    }
+    // On the heap, and only here, so that it is no part of every accept's future.
+    let mut buffer = vec![0u8; 4096];
+    let _ = tokio::time::timeout(limits.wait, async {
+        let _ = stream.shutdown().await;
+        let mut most = limits.most;
+        while most > 0 {
+            let room = most.min(buffer.len());
+            match stream.read(&mut buffer[..room]).await {
+                Ok(0) | Err(_) => break,
+                Ok(read) => most = most.saturating_sub(read),
+            }
+        }
+    })
+    .await;
+}
+
+/// [`accept`] that gives the stream back when it does not accept, and does not linger: the
+/// caller does, with [`Refused::linger`], on this task or another, or uses the stream itself.
+///
+/// # Errors
+///
+/// [`Refused`], with the error [`accept`] would report.
+pub async fn accept_or_return<S>(
+    config: Arc<ServerConfig>,
+    io: S,
+) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
 {
@@ -149,23 +244,41 @@ async fn accept_as<S>(
     io: S,
     source: Option<SocketAddr>,
     local: Option<SocketAddr>,
-) -> Result<(server::TlsStream<S>, PeerIdentity), PeerError>
+) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (stream, refused) = scoped_poll(
-        source,
-        local,
-        tokio_rustls::TlsAcceptor::from(config).accept(io),
-    )
-    .await;
-    let stream = stream.map_err(|error| handshake_error(error, refused))?;
-    let peer = identity_of(stream.get_ref().1.peer_certificates())?;
-    Ok((stream, peer))
+    let accept = tokio_rustls::TlsAcceptor::from(config).accept(io);
+    handshake(source, local, accept).await
+}
+
+/// Runs `accept` with the connection's addresses in scope, to the peer it verified.
+async fn handshake<S>(
+    source: Option<SocketAddr>,
+    local: Option<SocketAddr>,
+    accept: server::Accept<S>,
+) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (stream, at_hello) = scoped_poll(source, local, accept.into_fallible()).await;
+    let refused = |error, io| Refused {
+        error,
+        stream: Some(io),
+    };
+    let stream = match stream {
+        Ok(stream) => stream,
+        Err((error, io)) => return Err(refused(handshake_error(error, at_hello), io)),
+    };
+    match identity_of(stream.get_ref().1.peer_certificates()) {
+        Ok(peer) => Ok((stream, peer)),
+        Err(error) => Err(refused(error, stream.into_inner().0)),
+    }
 }
 
 /// Accepts a peer over `io`, choosing the configuration from the `ClientHello` (for example
-/// by its offered ALPN protocols), so one port can serve peers and other clients.
+/// by its offered ALPN protocols), so one port can serve peers and other clients. A refused
+/// client is told why as [`accept`] tells it.
 ///
 /// # Errors
 ///
@@ -178,26 +291,38 @@ pub async fn accept_with<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
 {
-    let (source, local) = (io.peer_addr(), io.local_addr());
-    accept_with_as(io, (source, local), select).await
+    match accept_with_or_return(io, select).await {
+        Ok(accepted) => Ok(accepted),
+        Err(refused) => Err(refused.linger(Linger::default()).await),
+    }
 }
 
-async fn accept_with_as<S>(
+/// [`accept_with`] that gives the stream back when it does not accept, as [`accept_or_return`]
+/// does.
+///
+/// # Errors
+///
+/// [`Refused`], with the error [`accept_with`] would report.
+pub async fn accept_with_or_return<S>(
     io: S,
-    (source, local): (Option<SocketAddr>, Option<SocketAddr>),
     select: impl FnOnce(&ClientHello<'_>) -> Arc<ServerConfig>,
-) -> Result<(server::TlsStream<S>, PeerIdentity), PeerError>
+) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>
 where
-    S: AsyncRead + AsyncWrite + Unpin,
+    S: AsyncRead + AsyncWrite + Unpin + PeerAddr,
 {
-    let start = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), io)
-        .await
-        .map_err(PeerError::Io)?;
+    let (source, local) = (io.peer_addr(), io.local_addr());
+    let mut hello = tokio_rustls::LazyConfigAcceptor::new(rustls::server::Acceptor::default(), io);
+    let start = match (&mut hello).await {
+        Ok(start) => start,
+        Err(error) => {
+            return Err(Refused {
+                error: PeerError::Io(error),
+                stream: hello.take_io(),
+            });
+        }
+    };
     let config = select(&start.client_hello());
-    let (stream, refused) = scoped_poll(source, local, start.into_stream(config)).await;
-    let stream = stream.map_err(|error| handshake_error(error, refused))?;
-    let peer = identity_of(stream.get_ref().1.peer_certificates())?;
-    Ok((stream, peer))
+    handshake(source, local, start.into_stream(config)).await
 }
 
 /// `work`, given at most `wait` (forever when `None`); `TimedOut` when it took longer.
@@ -350,9 +475,13 @@ where
 {
     let until = ends(config.timeout);
     let server = Arc::new(crate::pair_server_config(identity, config)?);
-    let (tls, _) = within(left(until), accept_as(server, stream, source, local))
+    let accepted = within(left(until), accept_as(server, stream, source, local))
         .await
-        .map_err(PeerError::Io)??;
+        .map_err(PeerError::Io)?;
+    let tls = match accepted {
+        Ok((tls, _)) => tls,
+        Err(refused) => return Err(refused.linger(config.linger.capped(until)).await),
+    };
     respond_on(tls, source, identity, store, desk, config, until).await
 }
 
@@ -391,25 +520,31 @@ async fn respond_on<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let connection = tls.get_ref().1;
-    let peer = identity_of(connection.peer_certificates())?;
-    let exporter = connection
-        .export_keying_material([0u8; 32], crate::EXPORTER_LABEL, Some(&[]))
-        .map_err(|_| PeerError::Tls)?;
-    let channel = crate::pairing::channel(
-        connection,
-        exporter,
-        identity,
-        &peer,
-        false,
-        config.alpn.as_bytes(),
-        config.policy.certificate,
-    )?;
-    let mut responder = PairingResponder::new(channel, store, desk, source);
-    let result = respond(&mut tls, &mut responder, desk, until).await;
-    let _ = tokio::io::AsyncWriteExt::shutdown(&mut tls).await;
-    result?;
-    Ok(responder.finish()?)
+    let result = async {
+        let connection = tls.get_ref().1;
+        let peer = identity_of(connection.peer_certificates())?;
+        let exporter = connection
+            .export_keying_material([0u8; 32], crate::EXPORTER_LABEL, Some(&[]))
+            .map_err(|_| PeerError::Tls)?;
+        let channel = crate::pairing::channel(
+            connection,
+            exporter,
+            identity,
+            &peer,
+            false,
+            config.alpn.as_bytes(),
+            config.policy.certificate,
+        )?;
+        let mut responder = PairingResponder::new(channel, store, desk, source);
+        respond(&mut tls, &mut responder, desk, until).await?;
+        Ok::<_, PeerError>(responder.finish()?)
+    }
+    .await;
+    let _ = within(left(until), tls.shutdown()).await;
+    if result.is_err() {
+        drain(tls.into_inner().0, config.linger.capped(until)).await;
+    }
+    result
 }
 
 async fn respond<S: AsyncRead + AsyncWrite + Unpin>(

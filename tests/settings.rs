@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use coqui_builder::{Describe, Partial};
 use coqui_peer_tls::{
-    Alpn, ClientAuth, ClientBuilder, Identity, PAIR_ALPN, PairConfig, PeerError, Policy,
+    Alpn, ClientAuth, ClientBuilder, Identity, Linger, PAIR_ALPN, PairConfig, PeerError, Policy,
     ServerBuilder, TlsSettings, Trust,
 };
 
@@ -128,6 +128,18 @@ fn a_pairing_timeout_reads_as_a_duration_or_never() {
         PairConfig::default().timeout,
         Some(Duration::from_secs(15 * 60))
     );
+}
+
+#[test]
+fn a_pairing_linger_is_read_key_by_key() {
+    let config: PairConfig = from_toml("[linger]\nwait = \"250ms\"").unwrap();
+    assert_eq!(config.linger.wait, Duration::from_millis(250));
+    assert_eq!(config.linger.most, Linger::default().most);
+    let config: PairConfig = from_json(r#"{"linger": {"wait": 0, "most": 10}}"#).unwrap();
+    assert_eq!(config.linger.wait, Duration::ZERO);
+    assert_eq!(config.linger.most, 10);
+    assert_eq!(from_toml::<Linger>("").unwrap(), Linger::default());
+    assert!(from_toml::<PairConfig>("[linger]\nbytes = 1").is_err());
 }
 
 #[test]

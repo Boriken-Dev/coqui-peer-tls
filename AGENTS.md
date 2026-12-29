@@ -454,7 +454,8 @@ known), `crypto` (`"ring"`, `"aws-lc"`), `pin_digests` (`"sha256"`, `"sha384"`, 
 `"sha1"`, `"md5"`), `check_validity`, `allow_chain_when_pinned`, `allow_resumption`, `require_ems`,
 `waiting` (a table: `per_source`, `total`, `rerecord`) and `acl` (see `coqui-net-acl`). A duration
 (`rerecord`, `timeout`) is read as `60`, `30s`, `250ms` or `1.5h` (a number is seconds); `[secs, nanos]` is not read.
-`PairConfig` keys: `policy`, `alpn` (text of 1 to 255 bytes), `timeout` (a duration, or `never`).
+`PairConfig` keys: `policy`, `alpn` (text of 1 to 255 bytes), `timeout` (a duration, or `never`),
+`linger` (a table: `wait`, a duration; `most`, bytes).
 `tests/vectors/policy/{modern,intermediate,legacy,acl,profiles}.{toml,json}` are read by the tests.
 
 A consumer with its own default profile reads over it with `Policy::deserialize_over` (`serde`), or by
@@ -499,7 +500,7 @@ Every server configuration built under a policy with `acl: Some(..)` applies it:
 
 ```rust
 pub fn with_addresses<R>(source: Option<SocketAddr>, local: Option<SocketAddr>, work: impl FnOnce() -> R) -> R;
-pub trait PeerAddr { fn peer_addr(&self) -> Option<SocketAddr>; fn local_addr(&self) -> Option<SocketAddr> { None } }
+pub trait PeerAddr { fn peer_addr(&self) -> Option<SocketAddr>; fn local_addr(&self) -> Option<SocketAddr> { None } }   // and half_close: see "Configurations and streams"
 // accept(config, Addressed::new(io, source).local(local)): both addresses for a stream that names none
 impl TlsHandshake { pub fn local(self, local: SocketAddr) -> TlsHandshake; }
 impl Policy {   // feature acl
@@ -592,20 +593,63 @@ pub fn default_server_name() -> ServerName<'static>;   // SERVER_NAME as rustls 
 pub fn dial<S: Read + Write>(Arc<ClientConfig>, S) -> Result<(StreamOwned<ClientConnection, S>, PeerIdentity), PeerError>;
 pub fn dial_named<S: Read + Write>(Arc<ClientConfig>, ServerName<'static>, S) -> Result<(StreamOwned<ClientConnection, S>, PeerIdentity), PeerError>;
 pub fn accept<S: Read + Write + PeerAddr>(Arc<ServerConfig>, S) -> Result<(StreamOwned<ServerConnection, S>, PeerIdentity), PeerError>;
-pub trait PeerAddr { fn peer_addr(&self) -> Option<SocketAddr>; fn local_addr(&self) -> Option<SocketAddr> { None } }   // std and tokio TcpStream
+pub fn accept_or_return<S: Read + Write + PeerAddr>(Arc<ServerConfig>, S) -> Result<(StreamOwned<ServerConnection, S>, PeerIdentity), Refused<S>>;
+#[non_exhaustive] pub struct Refused<S> { pub error: PeerError, pub stream: Option<S> }   // Debug; see "A refused client"
+impl<S: Read + PeerAddr> Refused<S> { pub fn linger(self, limits: Linger) -> PeerError; }
+#[non_exhaustive] pub struct Linger { pub wait: Duration, pub most: usize }   // Debug, Clone, Copy, PartialEq, Eq, Describe; Default 1 s, 64 KiB
+impl Linger { pub const NONE: Linger; }
+pub trait PeerAddr {                                  // std and tokio TcpStream, and Addressed
+    fn peer_addr(&self) -> Option<SocketAddr>;
+    fn local_addr(&self) -> Option<SocketAddr> { None }
+    fn half_close(&self, wait: Duration) -> io::Result<()> { /* Unsupported */ }   // end the sending half; bound each later read by `wait`
+}
 pub struct Addressed<S>;     // Debug; Read, Write, ReadTimeout, WriteTimeout, and with `tokio` AsyncRead, AsyncWrite, over S
 impl<S> Addressed<S> {
-    pub fn new(io: S, source: SocketAddr) -> Self;   // PeerAddr: Some(source), local None
+    pub fn new(io: S, source: SocketAddr) -> Self;   // PeerAddr: Some(source), local None, half_close Unsupported
     pub fn local(self, SocketAddr) -> Self;          // the address connected to (an ACL's destination and port rules)
     pub fn get_ref(&self) -> &S;  pub fn get_mut(&mut self) -> &mut S;  pub fn into_inner(self) -> S;
 }
+impl<S: PeerAddr> Addressed<S> { pub fn with_half_close(self) -> Self; }   // half_close as S does
 pub fn with_addresses<R>(source: Option<SocketAddr>, local: Option<SocketAddr>, impl FnOnce() -> R) -> R;
 // feature tokio, module asynch:
 pub async fn dial<S>(Arc<ClientConfig>, S) -> Result<(client::TlsStream<S>, PeerIdentity), PeerError>;
 pub async fn dial_named<S>(Arc<ClientConfig>, ServerName<'static>, S) -> Result<(client::TlsStream<S>, PeerIdentity), PeerError>;
 pub async fn accept<S: PeerAddr>(Arc<ServerConfig>, S) -> Result<(server::TlsStream<S>, PeerIdentity), PeerError>;
 pub async fn accept_with<S: PeerAddr>(S, select: impl FnOnce(&ClientHello<'_>) -> Arc<ServerConfig>) -> Result<(server::TlsStream<S>, PeerIdentity), PeerError>;
+pub async fn accept_or_return<S: PeerAddr>(Arc<ServerConfig>, S) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>;
+pub async fn accept_with_or_return<S: PeerAddr>(S, select: impl FnOnce(&ClientHello<'_>) -> Arc<ServerConfig>) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>;
+#[non_exhaustive] pub struct Refused<S> { pub error: PeerError, pub stream: Option<S> }   // asynch::Refused; Debug
+impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> { pub async fn linger(self, limits: Linger) -> PeerError; }
 ```
+
+### A refused client
+
+In TLS 1.3 a client has finished its handshake, and may have written, before the server judges
+its certificate. A socket closed with received bytes unread resets the connection, and on Windows
+the reset throws away the alert the client has not yet read. So a server reads a refused
+connection on before dropping it.
+
+- `accept` and `accept_with` (blocking and async) linger with `Linger::default()` before they
+  return the error: end the sending half, then read and discard until the client closes, `wait`
+  has passed or `most` bytes arrived, then drop the stream. A client that behaves closes once it
+  has read the alert, after one round trip; one that does not holds the call for `wait`, so a
+  server for many strangers runs each connection on a thread or task of its own, or uses
+  `accept_or_return`.
+- `accept_or_return` and `accept_with_or_return` do not linger: the caller does, on this thread or
+  another, or takes `stream`. It is the stream given, not closed, and `None` when there is none to
+  give. What the handshake had already read from it is gone, and what follows is still encrypted.
+  Dropping it with bytes unread can reset the connection.
+- `wait` is one deadline for the whole, not one per read; `most` counts bytes off the transport.
+  `Linger::NONE`, or either field zero, drops at once. An error while lingering is ignored, and
+  the `PeerError` returned is what `accept` reports.
+- Only a failure this side answered with an alert is lingered on: a transport error or an alert
+  received drops the stream at once.
+- Blocking: the stream is lingered on only when `PeerAddr::half_close` succeeds (`TcpStream`: it
+  shuts the write half and sets the read timeout, which is left changed). Any other stream,
+  `Addressed` without `with_half_close` included, is dropped at once and never read unbounded.
+- Async: any stream; `shutdown` ends the sending half. It needs the runtime's timer
+  (`enable_time` / `enable_all`), so `asynch::accept` and `accept_with` do too.
+- A host that drives `TlsHandshake` or rustls itself sends the alert and reads on itself.
 
 `ClientAuth::Verifier` and `ServerAuth::Verifier` build exactly what the trust builds (the
 policy's versions, suites, groups, extended master secret and resumption, the identity's whole
@@ -680,7 +724,7 @@ pub use coqui_peer::pair;                    // Pairing, PairingDesk, PairingOpt
 pub use coqui_peer::{Clock, Random, Invitation, InvitationOptions, RotationOptions, RotationEvent};
 pub const PAIR_ALPN: &[u8] = b"coqui-pair/1";
 pub const EXPORTER_LABEL: &[u8] = b"EXPORTER-coqui-pair";
-#[non_exhaustive] pub struct PairConfig { pub policy: Policy, pub alpn: Alpn, pub timeout: Option<Duration> }  // Default: Policy::default(), PAIR_ALPN, Some(15 min); plain data, Describe; None is the text "never"
+#[non_exhaustive] pub struct PairConfig { pub policy: Policy, pub alpn: Alpn, pub timeout: Option<Duration>, pub linger: Linger }  // Default: Policy::default(), PAIR_ALPN, Some(15 min), Linger::default(); plain data, Describe; None is the text "never"
 pub use coqui_peer::{ReadTimeout, WriteTimeout};   // set_read_timeout / set_write_timeout(&self, Option<Duration>); TcpStream, &TcpStream
 #[non_exhaustive] pub enum ResponderTrust { Unverified, Verified { trust: Box<Trust>, name: Option<ServerName<'static>> } }
 impl ResponderTrust { pub fn pinned(id: PeerId) -> ResponderTrust; }
@@ -741,6 +785,12 @@ blocking forms set read and write timeouts to what is left through `ReadTimeout`
 implements them as no-ops and is bounded by its caller. The async forms bound every read and
 write with `tokio::time::timeout`. A frame's buffer grows as its bytes arrive, so a declared length (at
 most `coqui_peer::MAX_MESSAGE`) costs nothing until it is sent.
+
+**After an error.** A responder whose exchange or handshake failed (denied, expired, a wrong code,
+a refused certificate) reads the connection on before dropping it, so that the joiner reads why
+whatever it had in flight (see "A refused client"): within `PairConfig::linger`, and never past
+what is left of `timeout`. `pair_accept` and `pair_respond` return only then. The blocking
+`pair_accept` needs `PeerAddr::half_close` for it.
 
 **What each TLS version gives.** TLS 1.3 (what two default peers negotiate, and all `modern`
 allows): the exporter is unique to the connection, so a relay between two connections fails the
@@ -830,7 +880,8 @@ A host driving rustls or quinn itself sees the verifier's refusals as rustls err
 `ConnectionConfig::refusal()` gives either; a host can also check `Policy::admits_address`
 before the handshake, to refuse before reading a byte.
 
-A failed handshake in `dial`, `accept` and `asynch` is `PeerError::Io` wrapping the rustls error;
+A server's `accept*` and pairing functions read a connection they refused on before returning
+(see "A refused client"). A failed handshake in `dial`, `accept` and `asynch` is `PeerError::Io` wrapping the rustls error;
 `refusal()` digs the `Refusal` out of it (`TlsHandshake` errors too). Only the refusing side has
 one: the refused side sees the TLS alert, so its `refusal()` is `None`. A host driving rustls
 itself calls `Refusal::from_rustls`. `Display` of `PeerError` names the category only and never
@@ -838,6 +889,11 @@ key material; only `CaFile` names a path, the file it could not use.
 
 ## Gotchas
 
+- `accept`, `accept_with` and the pairing responders return a refusal up to `Linger::wait` (1 s)
+  late when the peer does not close. `asynch::accept` and `accept_with` need the runtime's timer.
+- A stream that cannot half-close (an `Addressed` one without `with_half_close`, a type of your
+  own without `PeerAddr::half_close`) is dropped at once when refused, and on Windows its peer may
+  read a reset and not the alert.
 - TLS 1.0 and 1.1 and non-AEAD suites cannot be offered; asking is `PeerError::Policy`.
 - Some issuers put an IP address in a `dNSName` SAN because some clients do not read IP SANs.
   `San::Dns` keeps it a DNS name; `San::ip()` and the map's `san.dns.ip` give it as an address,
