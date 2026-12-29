@@ -140,7 +140,12 @@ async fn scoped_poll<F: Future>(
 /// and this call completes only then. A client that behaves closes at once, so that is one
 /// round trip; one that does not holds the call for up to a second. A server for many strangers
 /// runs it on a task for each connection, or takes the stream back with [`accept_or_return`]
-/// and lingers elsewhere. Lingering needs the runtime's timer (`enable_time`).
+/// and lingers elsewhere.
+///
+/// # Panics
+///
+/// When it refuses a peer on a runtime without a timer (`enable_time` or `enable_all`), which
+/// lingering uses; [`accept_with`] too.
 ///
 /// # Errors
 ///
@@ -186,11 +191,14 @@ impl<S> fmt::Debug for Refused<S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> {
     /// Lets the other side read why it was refused, then drops the stream: ends the sending
     /// half (`shutdown`) and reads, and throws away, what arrives until the other side closes or
-    /// `limits` are reached. An error while lingering ends it and is not reported. It needs the
-    /// runtime's timer (`enable_time`).
+    /// `limits` are reached. An error while lingering ends it and is not reported.
     ///
     /// The stream is only dropped, unread, when this side sent no alert (the transport failed,
     /// or the other side sent one) or when `limits` are none.
+    ///
+    /// # Panics
+    ///
+    /// When it lingers on a runtime without a timer (`enable_time` or `enable_all`).
     pub async fn linger(self, limits: Linger) -> PeerError {
         if let Some(stream) = self.stream
             && alerted(&self.error)

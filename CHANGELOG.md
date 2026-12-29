@@ -66,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   many strangers runs them on a thread or task per connection, or takes the stream back with
   `accept_or_return`.
 - **Breaking: `asynch::accept` and `asynch::accept_with` need the tokio runtime's timer**
-  (`enable_time` or `enable_all`), which they use when they refuse a peer.
+  (`enable_time` or `enable_all`), which they use when they refuse a peer: without it they panic then.
 - **Breaking: `PeerError::WeakDigest` is `PeerError::DigestNotAllowed(Digest)`**, which names the digest a fingerprint was made with when it is outside the allowed set. `Digest::Md5` pins are matched when a policy lists `md5` in `pin_digests` (no preset does, so the default is unchanged: an MD5 pin is refused by `check_pin` and a build), and `Policy::parse_pin(text)` reads a pin's text with `pin_digests` as the digests it may use. `coqui-peer`, `coqui-net-acl` and `coqui-builder` are at revisions 5144709, c8e7f7c and c51fa94.
 - **Breaking: the text form of `Policy` is read through coqui-builder.** The `serde` feature reads
   `Policy` through it and never writes one.

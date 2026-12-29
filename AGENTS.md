@@ -648,7 +648,8 @@ connection on before dropping it.
   shuts the write half and sets the read timeout, which is left changed). Any other stream,
   `Addressed` without `with_half_close` included, is dropped at once and never read unbounded.
 - Async: any stream; `shutdown` ends the sending half. It needs the runtime's timer
-  (`enable_time` / `enable_all`), so `asynch::accept` and `accept_with` do too.
+  (`enable_time` / `enable_all`) and panics without one, so `asynch::accept` and `accept_with`
+  do too, when they refuse a peer.
 - A host that drives `TlsHandshake` or rustls itself sends the alert and reads on itself.
 
 `ClientAuth::Verifier` and `ServerAuth::Verifier` build exactly what the trust builds (the
@@ -880,17 +881,18 @@ A host driving rustls or quinn itself sees the verifier's refusals as rustls err
 `ConnectionConfig::refusal()` gives either; a host can also check `Policy::admits_address`
 before the handshake, to refuse before reading a byte.
 
-A server's `accept*` and pairing functions read a connection they refused on before returning
-(see "A refused client"). A failed handshake in `dial`, `accept` and `asynch` is `PeerError::Io` wrapping the rustls error;
-`refusal()` digs the `Refusal` out of it (`TlsHandshake` errors too). Only the refusing side has
-one: the refused side sees the TLS alert, so its `refusal()` is `None`. A host driving rustls
-itself calls `Refusal::from_rustls`. `Display` of `PeerError` names the category only and never
+`accept`, `accept_with` and the pairing functions read a connection they refused on before
+returning (see "A refused client"). A failed handshake in `dial`, `accept` and `asynch` is
+`PeerError::Io` wrapping the rustls error; `refusal()` digs the `Refusal` out of it (`TlsHandshake`
+errors too). Only the refusing side has one: the refused side sees the TLS alert, so its
+`refusal()` is `None`. A host driving rustls itself calls `Refusal::from_rustls`. `Display` of `PeerError` names the category only and never
 key material; only `CaFile` names a path, the file it could not use.
 
 ## Gotchas
 
 - `accept`, `accept_with` and the pairing responders return a refusal up to `Linger::wait` (1 s)
-  late when the peer does not close. `asynch::accept` and `accept_with` need the runtime's timer.
+  late when the peer does not close. `asynch::accept` and `accept_with` panic on a refusal
+  in a runtime without a timer.
 - A stream that cannot half-close (an `Addressed` one without `with_half_close`, a type of your
   own without `PeerAddr::half_close`) is dropped at once when refused, and on Windows its peer may
   read a reset and not the alert.
