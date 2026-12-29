@@ -58,7 +58,7 @@ pub use handshake::{Tls, TlsHandshake};
 pub use identity::{Identity, PeerIdentity};
 #[cfg(feature = "generate")]
 pub use identity::{IdentityBuilder, KeyAlgorithm};
-pub use linger::Linger;
+pub use linger::{Linger, linger};
 pub use pairing::{
     EXPORTER_LABEL, PAIR_ALPN, PairConfig, PairDial, ResponderTrust, announce, announce_as,
     pair_accept, pair_client_config, pair_dial, pair_server_config, random, receive_announcement,

@@ -204,7 +204,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> {
         if let Some(stream) = self.stream
             && alerted(&self.error)
         {
-            drain(stream, limits).await;
+            linger(stream, limits).await;
         }
         self.error
     }
@@ -217,8 +217,24 @@ fn needs_timer() {
     drop(tokio::time::sleep(Duration::ZERO));
 }
 
-/// Ends the sending half of `stream`, reads on within `limits` and drops it.
-async fn drain<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, limits: Linger) {
+/// The last step of refusing a connection, for a host that drives the handshake itself
+/// ([`TlsHandshake`](crate::TlsHandshake), rustls or tokio-rustls): [`crate::linger()`] over an
+/// async stream, whose sending half it ends with `shutdown`.
+///
+/// Call it once the alert, or a refusal of the application's own, is written to `stream` in full
+/// (tokio-rustls has written the alert when its acceptor fails with one of rustls's own errors).
+/// Never call it after a failure of the transport, or after an alert received: drop the stream.
+/// [`accept`], [`accept_with`], [`Refused::linger`] and the pairing functions do all of this
+/// themselves.
+///
+/// It completes after at most [`Linger::wait`] and reports no error, since there is nobody left to
+/// tell. With no `limits` it only drops the stream.
+///
+/// # Panics
+///
+/// When it lingers on a runtime without a timer (`enable_time` or `enable_all`), which holds it to
+/// [`Linger::wait`].
+pub async fn linger<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, limits: Linger) {
     if limits.is_none() {
         return;
     }
@@ -559,7 +575,7 @@ where
     .await;
     let _ = within(left(until), tls.shutdown()).await;
     if result.is_err() {
-        drain(tls.into_inner().0, config.linger.capped(until)).await;
+        linger(tls.into_inner().0, config.linger.capped(until)).await;
     }
     result
 }

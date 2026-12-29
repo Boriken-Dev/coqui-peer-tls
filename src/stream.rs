@@ -10,7 +10,7 @@ use rustls::{ClientConfig, ClientConnection, ServerConfig, ServerConnection, Str
 
 use crate::error::{PeerError, Refusal};
 use crate::identity::PeerIdentity;
-use crate::linger::{Linger, alerted, drain};
+use crate::linger::{Linger, alerted, linger};
 use crate::source::scoped;
 use coqui_peer::{PeerId, ReadTimeout, WriteTimeout};
 
@@ -315,7 +315,7 @@ impl<S: Read + PeerAddr> Refused<S> {
         if let Some(stream) = self.stream
             && alerted(&self.error)
         {
-            drain(stream, limits);
+            linger(stream, limits);
         }
         self.error
     }

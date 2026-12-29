@@ -11,9 +11,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 use support::configs::{client_config, server_config};
 
+use coqui_peer::Handshake;
 use coqui_peer_tls::{
-    Addressed, Identity, Linger, PeerError, Pins, Refusal, Refused, Trust, accept,
-    accept_or_return, dial,
+    Addressed, Identity, Linger, PeerError, Pins, Refusal, Refused, TlsHandshake, Trust, accept,
+    accept_or_return, dial, linger,
 };
 use rustls::{AlertDescription, ClientConfig, ClientConnection, ServerConfig, StreamOwned};
 
@@ -87,6 +88,72 @@ fn a_refused_client_that_writes_first_is_still_told() {
     served.join().unwrap();
 }
 
+/// The bytes a handshake has to send.
+fn to_send(handshake: &mut TlsHandshake) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while let Some(more) = handshake.transmit().unwrap() {
+        bytes.extend_from_slice(&more);
+    }
+    bytes
+}
+
+/// A host that drives [`TlsHandshake`] itself, up to the refusal: the alert is sent.
+fn refuse_by_hand(config: Arc<ServerConfig>, socket: &mut TcpStream) {
+    let mut handshake = TlsHandshake::server(config, socket.peer_addr().ok()).unwrap();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = socket.read(&mut buffer).unwrap();
+        assert_ne!(read, 0, "the client left before it was refused");
+        let received = handshake.receive(&buffer[..read]);
+        socket.write_all(&to_send(&mut handshake)).unwrap();
+        if let Err(error) = received {
+            assert_eq!(error.refusal(), Some(Refusal::NotPinned));
+            return;
+        }
+    }
+}
+
+#[test]
+fn a_host_that_drives_the_handshake_tells_a_client_that_writes_first() {
+    let (config, client) = refusing();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = thread::spawn(move || {
+        for _ in 0..RUNS {
+            let (mut socket, _) = listener.accept().unwrap();
+            refuse_by_hand(config.clone(), &mut socket);
+            linger(socket, Linger::default());
+        }
+    });
+    all_told(address, &client);
+    served.join().unwrap();
+}
+
+#[test]
+fn a_host_lingers_within_the_limits_it_gives() {
+    for (limits, least, below) in [
+        (limits(Duration::from_millis(300)), 250, 20_000),
+        (Linger::NONE, 0, 900),
+    ] {
+        let (config, dialling) = refusing();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release, client) = holding();
+        let client = thread::spawn(move || client(dial_refusing(address, dialling)));
+        let (mut socket, _) = listener.accept().unwrap();
+        refuse_by_hand(config, &mut socket);
+        let start = Instant::now();
+        linger(socket, limits);
+        let took = start.elapsed();
+        assert!(
+            took >= Duration::from_millis(least) && took < Duration::from_millis(below),
+            "{took:?}"
+        );
+        release.send(()).unwrap();
+        client.join().unwrap();
+    }
+}
+
 #[cfg(feature = "tokio")]
 mod tokio_streams {
     use super::*;
@@ -128,6 +195,55 @@ mod tokio_streams {
     #[tokio::test]
     async fn async_a_client_refused_after_its_hello_is_still_told() {
         serve_and_dial(With::Hello).await;
+    }
+
+    async fn refuse_by_hand(config: Arc<ServerConfig>, socket: &mut tokio::net::TcpStream) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut handshake = TlsHandshake::server(config, socket.peer_addr().ok()).unwrap();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = socket.read(&mut buffer).await.unwrap();
+            assert_ne!(read, 0, "the client left before it was refused");
+            let received = handshake.receive(&buffer[..read]);
+            socket.write_all(&to_send(&mut handshake)).await.unwrap();
+            if let Err(error) = received {
+                assert_eq!(error.refusal(), Some(Refusal::NotPinned));
+                return;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn async_a_host_that_drives_the_handshake_tells_a_client_that_writes_first() {
+        let (config, client) = refusing();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let served = tokio::spawn(async move {
+            for _ in 0..RUNS {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                refuse_by_hand(config.clone(), &mut socket).await;
+                asynch::linger(socket, Linger::default()).await;
+            }
+        });
+        tokio::task::spawn_blocking(move || all_told(address, &client))
+            .await
+            .unwrap();
+        served.await.unwrap();
+    }
+
+    #[test]
+    fn async_lingering_needs_a_timer_and_not_lingering_does_not() {
+        for (limits, panics) in [(Linger::default(), true), (Linger::NONE, false)] {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let (io, _other) = tokio::io::duplex(64);
+            let lingering = std::panic::AssertUnwindSafe(|| {
+                runtime.block_on(asynch::linger(io, limits));
+            });
+            assert_eq!(std::panic::catch_unwind(lingering).is_err(), panics);
+        }
     }
 
     /// Else the first stranger refused would choose when the server panics.

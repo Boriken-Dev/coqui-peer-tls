@@ -21,7 +21,7 @@ use crate::certificate::key_for;
 use crate::config::{ClientAuth, ClientBuilder, ServerBuilder, crypto_provider, failed};
 use crate::error::PeerError;
 use crate::identity::{Identity, PeerIdentity};
-use crate::linger::{Linger, drain};
+use crate::linger::{Linger, linger};
 use crate::policy::{CertificateType, Policy};
 use crate::settings::Alpn;
 use crate::stream::{PeerAddr, SERVER_NAME, accept_or_return_as, dial_named};
@@ -442,7 +442,7 @@ fn pair_accept_as<S: Read + Write + PeerAddr + ReadTimeout + WriteTimeout>(
     tls.conn.send_close_notify();
     let _ = tls.flush();
     if result.is_err() {
-        drain(tls.sock, config.linger.capped(until));
+        linger(tls.sock, config.linger.capped(until));
     }
     result
 }

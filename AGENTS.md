@@ -611,6 +611,7 @@ pub fn accept_or_return<S: Read + Write + PeerAddr>(Arc<ServerConfig>, S) -> Res
 impl<S: Read + PeerAddr> Refused<S> { pub fn linger(self, limits: Linger) -> PeerError; }
 #[non_exhaustive] pub struct Linger { pub wait: Duration, pub most: usize }   // Debug, Clone, Copy, PartialEq, Eq, Describe; Default 1 s, 64 KiB
 impl Linger { pub const NONE: Linger; }
+pub fn linger<S: Read + PeerAddr>(stream: S, limits: Linger);   // for a host that drives the handshake itself, once its alert is sent; blocks; drops the stream
 pub trait PeerAddr {                                  // std and tokio TcpStream, and Addressed
     fn peer_addr(&self) -> Option<SocketAddr>;
     fn local_addr(&self) -> Option<SocketAddr> { None }
@@ -633,6 +634,7 @@ pub async fn accept_or_return<S: PeerAddr>(Arc<ServerConfig>, S) -> Result<(serv
 pub async fn accept_with_or_return<S: PeerAddr>(S, select: impl FnOnce(&ClientHello<'_>) -> Arc<ServerConfig>) -> Result<(server::TlsStream<S>, PeerIdentity), Refused<S>>;
 #[non_exhaustive] pub struct Refused<S> { pub error: PeerError, pub stream: Option<S> }   // asynch::Refused; Debug
 impl<S: AsyncRead + AsyncWrite + Unpin> Refused<S> { pub async fn linger(self, limits: Linger) -> PeerError; }
+pub async fn linger<S: AsyncRead + AsyncWrite + Unpin>(stream: S, limits: Linger);   // asynch::linger; panics without the runtime's timer, unless `limits` are none
 ```
 
 ### A refused client
@@ -663,7 +665,13 @@ connection on before dropping it.
 - Async: any stream; `shutdown` ends the sending half. It needs the runtime's timer
   (`enable_time` / `enable_all`) and panics without one; `asynch::accept` and `accept_with`
   do so before they judge a peer, whoever connects.
-- A host that drives `TlsHandshake` or rustls itself sends the alert and reads on itself.
+- A host that drives `TlsHandshake`, rustls or tokio-rustls itself has no `Refused`: it writes the alert
+  (`transmit` gives it after `receive` failed; tokio-rustls has written it), then calls
+  `linger(stream, limits)` or `asynch::linger(stream, limits)`, which end the sending half, read on within
+  the limits and drop the stream, reporting nothing. Call it after sending an alert or a refusal, never
+  after a transport failure or an alert received: nothing was said that the other side could still read,
+  and it would only wait. The two points above hold for it: a blocking stream that cannot half-close is only
+  dropped, and the async one needs the runtime's timer.
 
 `ClientAuth::Verifier` and `ServerAuth::Verifier` build exactly what the trust builds (the
 policy's versions, suites, groups, extended master secret and resumption, the identity's whole

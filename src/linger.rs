@@ -76,9 +76,43 @@ pub(crate) fn alerted(error: &PeerError) -> bool {
         .is_some_and(|error| !matches!(error, rustls::Error::AlertReceived(_)))
 }
 
-/// Ends the sending half of `stream`, reads on within `limits` and drops it. Errors end it: there
-/// is nobody left to tell. A stream that cannot half-close and bound a read is only dropped.
-pub(crate) fn drain<S: Read + PeerAddr>(mut stream: S, limits: Linger) {
+/// The last step of refusing a connection, for a host that drives the handshake itself
+/// ([`TlsHandshake`](crate::TlsHandshake), or rustls): ends the sending half of `stream`
+/// ([`PeerAddr::half_close`]), reads and throws away what arrives until the other side closes or
+/// `limits` are reached, and drops the stream, so that the other side reads why it was refused.
+///
+/// Call it once the alert, or a refusal of the application's own, is written to `stream` in full.
+/// Never call it after a failure of the transport, or after an alert received: the other side is
+/// told nothing then, and this would only wait for it; drop the stream. [`accept`](crate::accept),
+/// [`Refused::linger`](crate::Refused::linger) and the pairing functions do all of this themselves.
+///
+/// It blocks for up to [`Linger::wait`] and reports no error, since there is nobody left to tell.
+/// With no `limits`, or on a stream that cannot half-close, it only drops the stream.
+///
+/// ```no_run
+/// use std::io::{self, Read, Write};
+/// use std::net::TcpStream;
+///
+/// use coqui_peer::Handshake;
+/// use coqui_peer_tls::{Linger, TlsHandshake, linger};
+///
+/// /// Reads once and advances the handshake; a client it refuses is told why.
+/// fn step(mut handshake: TlsHandshake, mut socket: TcpStream) -> io::Result<()> {
+///     let mut buffer = [0; 4096];
+///     let read = socket.read(&mut buffer)?; // an error here is the transport's: just drop
+///     let refused = handshake.receive(&buffer[..read]).is_err();
+///     let mut sent = false;
+///     while let Some(bytes) = handshake.transmit().map_err(io::Error::other)? {
+///         socket.write_all(&bytes)?; // after a refusal, the alert
+///         sent = true;
+///     }
+///     if refused && sent {
+///         linger(socket, Linger::default());
+///     }
+///     Ok(())
+/// }
+/// ```
+pub fn linger<S: Read + PeerAddr>(mut stream: S, limits: Linger) {
     if limits.is_none() {
         return;
     }
