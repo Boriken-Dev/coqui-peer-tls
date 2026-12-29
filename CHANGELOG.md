@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   than what is left of `timeout`. `PeerAddr` has a provided method, `half_close`, that a blocking
   stream implements to be lingered on (`TcpStream` does; `Addressed::with_half_close` passes the
   wrapped stream's on).
+- **`linger(stream, limits)` and `asynch::linger(stream, limits)`**: the same last step for a host that
+  drives the handshake itself (`TlsHandshake`, rustls, tokio-rustls) and has sent its alert: they end the
+  sending half, read on within the limits and drop the stream. The async one needs the runtime's timer.
 - **TLS raw public keys (RFC 7250).** `Policy::certificate` (`CertificateType::{X509, RawPublicKey}`,
   text `x509` / `raw_public_key`, `x509` in every preset) makes the peers of a configuration authenticate
   with their `SubjectPublicKeyInfo` instead of a certificate, negotiated with the `server_certificate_type`

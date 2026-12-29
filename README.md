@@ -365,15 +365,17 @@ match accept_or_return(config, socket) {
 ```
 
 - `asynch::accept_or_return` and `asynch::accept_with_or_return` are the async forms, with
-  `asynch::Refused`. Async lingering uses the runtime's timer (`enable_time`), in `asynch::accept`
-  and `accept_with` too.
+  `asynch::Refused`. Async lingering uses the runtime's timer (`enable_time`), in `asynch::accept`,
+  `accept_with` and `asynch::linger` too.
 - The blocking functions linger on a stream that can end its sending half and bound a read
   (`PeerAddr::half_close`): a `TcpStream`, or an `Addressed` one made `with_half_close()`. Any
   other stream is dropped at once, and on Windows its peer may read a reset.
 - `Linger::NONE` drops at once. A pairing's limits are `PairConfig::linger`, which never outlasts
   what is left of its `timeout`.
-- A host that drives the handshake itself (`TlsHandshake`, or rustls) keeps its stream: it sends
-  the alert and reads on itself.
+- A host that drives the handshake itself (`TlsHandshake`, rustls or tokio-rustls) keeps its stream:
+  it sends the alert, then gives the stream to `linger(stream, Linger::default())`, or
+  `asynch::linger`, which ends it the same way. That is for after an alert or a refusal was sent,
+  never after the transport failed or the other side sent the alert: then it drops the stream.
 
 ## Access control
 
