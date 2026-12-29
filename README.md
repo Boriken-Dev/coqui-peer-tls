@@ -38,6 +38,8 @@ and the sans-IO handshake trait; this crate adds X.509 and rustls. See the
   own, per-connection configurations for quinn, and the identity's chain and key.
 - **Streams**: blocking `dial` and `accept` over any `Read + Write`, async ones over tokio; the
   sans-IO `coqui-peer` method for message transports.
+- **A refused client is told why**: a server reads a refused connection on before closing it, so
+  that the alert is not lost to a reset, or gives the stream back.
 - **Server TLS**: the server proves itself by certificate and the client authenticates inside
   the channel (browsers over `wss://` and WebTransport); short-lived identities for
   WebTransport's `serverCertificateHashes`.
@@ -119,8 +121,8 @@ for the dialled name is trusted. The chain, the dates and the name are always ch
 
 | Module | Purpose |
 | --- | --- |
-| `coqui_peer_tls` | `Identity`, `PeerIdentity`; `Trust`, `Pins`, `CaPolicy`, `Roots` and their verifiers; `Policy`; the configuration builders (`ServerBuilder`, `ClientBuilder`, `ClientAuth`, `ServerAuth`), `Built`, and `ServerConfigs` / `ConnectionConfig` for a configuration per connection; `dial`, `accept`, `Addressed` and their variants; `Tls` and `TlsHandshake`; pairing over TLS; rotation; `PeerError`, `Refusal`; re-exports of `coqui-peer`'s ids and store and of `coqui_builder::NonDefault`; `Alpn`, `TlsSettings` and the builders' parts (`ServerParts`, `ClientParts`). |
-| `coqui_peer_tls::prelude` | The setter traits of the settings types (`TlsSettingsSetters`, `PolicySetters`, `PairConfigSetters`), for a builder in another crate that holds them. |
+| `coqui_peer_tls` | `Identity`, `PeerIdentity`; `Trust`, `Pins`, `CaPolicy`, `Roots` and their verifiers; `Policy`; the configuration builders (`ServerBuilder`, `ClientBuilder`, `ClientAuth`, `ServerAuth`), `Built`, and `ServerConfigs` / `ConnectionConfig` for a configuration per connection; `dial`, `accept`, `Addressed` and their variants; `accept_or_return`, `Refused` and `Linger`; `Tls` and `TlsHandshake`; pairing over TLS; rotation; `PeerError`, `Refusal`; re-exports of `coqui-peer`'s ids and store and of `coqui_builder::NonDefault`; `Alpn`, `TlsSettings` and the builders' parts (`ServerParts`, `ClientParts`). |
+| `coqui_peer_tls::prelude` | The setter traits of the settings types (`TlsSettingsSetters`, `PolicySetters`, `PairConfigSetters`, `LingerSetters`), for a builder in another crate that holds them. |
 | `coqui_peer_tls::asynch` | Async dial, accept, pairing and rotation over tokio (`tokio`). |
 | `coqui_peer_tls::pair` | `coqui-peer`'s pairing exchange, re-exported. |
 | `coqui_peer_tls::acl` | `coqui-net-acl`, re-exported (`acl`). |
@@ -249,7 +251,7 @@ One builder per configuration, the settings named for what they are, then `build
 | a server's client verifier for one connection | `PeerClientVerifier::builder(&trust).policy(p).addresses(source, local).build()` |
 | a client's server verifier | `PeerServerVerifier::new(&trust, &policy)` |
 | a stream that cannot name its addresses | `accept(config, Addressed::new(io, source).local(local))` |
-| a pairing configuration | `PairConfig::default()`, then assign `alpn`, `timeout` or `policy` |
+| a pairing configuration | `PairConfig::default()`, then assign `alpn`, `timeout`, `linger` or `policy` |
 | a generated identity with a validity window | `Identity::builder().valid_for(..).generate()`, or `.not_before(..).not_after(..)` |
 | a generated identity with another key | `Identity::builder().key_algorithm(KeyAlgorithm::P384).generate()`; `MlDsa87` with `aws-lc` |
 
@@ -308,6 +310,47 @@ consumer with its own default profile reads a document over it with `Policy::des
 which merges the document into the base key by key, a table such as `waiting` included, and makes
 an access list's fingerprints canonical. Committed examples for
 every preset are in the repository's `tests/vectors/policy/`.
+
+## A refused client
+
+In TLS 1.3 a client has finished its handshake, and may have written, before the server judges its
+certificate. A socket closed with those bytes unread resets the connection, and on Windows the
+reset throws away the alert that says why. So `accept`, `accept_with` and the pairing functions
+read a connection they refused on before they drop it: they end the sending half, then read until
+the client closes, 1 second has passed or 64 KiB arrived (`Linger`). A client that behaves closes
+once it has read the alert, after one round trip; one that does not holds the call for that
+second, so a server for many strangers runs each connection on a thread or task of its own, or
+takes the stream back and lingers elsewhere:
+
+```rust,no_run
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::thread;
+use coqui_peer_tls::{Linger, accept_or_return};
+
+# fn demo(listener: TcpListener, config: Arc<rustls::ServerConfig>) -> std::io::Result<()> {
+let (socket, _) = listener.accept()?;
+match accept_or_return(config, socket) {
+    Ok((_stream, peer)) => println!("accepted {}", peer.fingerprint),
+    // `refused.error` says why; `refused.stream` is the caller's, not closed yet.
+    Err(refused) => {
+        thread::spawn(move || refused.linger(Linger::default()));
+    }
+}
+# Ok(())
+# }
+```
+
+- `asynch::accept_or_return` and `asynch::accept_with_or_return` are the async forms, with
+  `asynch::Refused`. Async lingering uses the runtime's timer (`enable_time`), in `asynch::accept`
+  and `accept_with` too.
+- The blocking functions linger on a stream that can end its sending half and bound a read
+  (`PeerAddr::half_close`): a `TcpStream`, or an `Addressed` one made `with_half_close()`. Any
+  other stream is dropped at once, and on Windows its peer may read a reset.
+- `Linger::NONE` drops at once. A pairing's limits are `PairConfig::linger`, which never outlasts
+  what is left of its `timeout`.
+- A host that drives the handshake itself (`TlsHandshake`, or rustls) keeps its stream: it sends
+  the alert and reads on itself.
 
 ## Access control
 
