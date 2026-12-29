@@ -33,7 +33,7 @@ re-exported) and `acl` (`coqui_net_acl` re-exported, feature `acl`).
 No `unsafe` code (`#![forbid(unsafe_code)]`). Process-wide state: one thread-local holding the
 addresses of the handshake call in progress (`with_addresses`). Nothing installs
 a process-wide crypto provider, and nothing reads a file or an environment variable unless the
-caller passes a path. The default policy offers TLS 1.2 and 1.3 (two peers that both speak 1.3
+caller passes a path (an identity is a record of the storage the caller gives). The default policy offers TLS 1.2 and 1.3 (two peers that both speak 1.3
 negotiate it); `Policy::modern()` offers 1.3 only. TLS 1.2 is always compiled in (rustls's own
 code, no dependency): a policy chooses whether it is offered.
 
@@ -58,8 +58,9 @@ impl Identity {
     pub fn from_pem(text: &str) -> Result<Identity, PeerError>;       // exactly one certificate + its key
     pub fn from_pem_chain(text: &str) -> Result<Identity, PeerError>; // leaf, its intermediates in order, the leaf's key
     pub fn to_pem(&self) -> Result<String, PeerError>;                // certificate, intermediates, then PKCS#8 key
-    pub fn read(path: &Path) -> Result<Option<Identity>, PeerError>;  // None when absent; a chain is read
-    pub fn write_new(&self, path: &Path) -> Result<(), PeerError>;    // never replaces; 0600; creates parents
+    // S: Storage + ?Sized (coqui_peer::storage)
+    pub fn read(storage: &S, name: &str) -> Result<Option<Identity>, PeerError>;   // None: no record; never makes one; a chain is read
+    pub fn create(&self, storage: &S, name: &str) -> Result<bool, PeerError>;      // Access::OwnerOnly; false, changing nothing, when a record is there
     pub fn fingerprint(&self) -> PeerId;                               // the leaf's
     pub fn certificate_der(&self) -> &[u8];                           // the leaf
     pub fn intermediates_der(&self) -> impl ExactSizeIterator<Item = &[u8]>;   // empty unless from_pem_chain
@@ -73,7 +74,7 @@ impl Identity {
     // subjectKeyIdentifier, basicConstraints CA:FALSE
     pub fn generate() -> Result<Identity, PeerError>;                 // rcgen's default validity (decades)
     pub fn builder() -> IdentityBuilder;                               // a validity window of your own
-    pub fn open_or_create(path: &Path) -> Result<Identity, PeerError>;  // always P-256; an existing file is read as it is
+    pub fn open_or_create(storage: &S, name: &str) -> Result<Identity, PeerError>; // of concurrent callers one creates it, all get it; made P-256, a record that is there is read as it is
 }
 #[must_use] pub struct IdentityBuilder;   // Clone, Debug, Default
 impl IdentityBuilder {
@@ -93,8 +94,20 @@ impl PeerIdentity { pub fn is_raw_public_key(&self) -> bool; }   // by the shape
   whole chain. The key must be the first certificate's, or `PeerError::Certificate`. The
   fingerprint is the leaf's. A peer that pins it refuses the chain (`Refusal::ChainWhenPinned`)
   unless its policy sets `allow_chain_when_pinned`; `AnyWithKeyProof` takes it. `from_pem`
-  refuses a chain; `read` and `open_or_create` read a file holding one (leaf first), so a
-  chained identity written with `write_new` reads back as it was.
+  refuses a chain; `read` and `open_or_create` read a record holding one (leaf first), so a
+  chained identity written with `create` reads back as it was.
+- **Where it is kept is the application's choice**: a record of its `coqui_peer::storage::Storage` (a table,
+  a key store), of `Memory`, or a file with `Folder`, from coqui-peer's feature `folder`, which this crate
+  does not turn on. The record is the PEM text, byte for byte. A storage's own error arrives unchanged, kind
+  and text, in `PeerError::Io`; a record that is not an identity is `PeerError::Certificate`.
+
+  ```rust
+  let identity = Identity::open_or_create(&storage, "identity.pem")?;      // the application's Storage
+  let identity = Identity::open_or_create(&Folder::at(state_dir), "identity.pem")?;
+  let (folder, name) = Folder::of_file(path)?;                             // a file a user names
+  let identity = Identity::read(&folder, &name)?;                          // `folder.owner_only()` refuses one others have any access to
+  ```
+
 - **Short-lived identities.** `Identity::builder().valid_for(d)` is valid from now to now + `d`
   (from `not_before` when set); `.not_before(a).not_after(b)` names both ends. `valid_for` and
   `not_after` set one end between them: the last called wins. Times are truncated to whole seconds; a window under one
@@ -819,11 +832,11 @@ when the certificate ends within `margin` (an unreadable one is due).
 
 ## On-disk formats
 
-For peers in other languages. All files are UTF-8 with LF line endings.
+For peers in other languages. All records are UTF-8 with LF line endings; in a `Folder` each is a file.
 
-- **Identity file** — one PEM file: the leaf's `CERTIFICATE` block, the intermediates'
+- **Identity** — one PEM text: the leaf's `CERTIFICATE` block, the intermediates'
   `CERTIFICATE` blocks in order (a chained identity only), then a PKCS#8 `PRIVATE KEY` block;
-  64-character base64 lines. Mode `0600` on Unix. `read` and `open_or_create` read either
+  64-character base64 lines. A `Folder` writes it with mode `0600` on Unix. `read` and `open_or_create` read either
   shape; `from_pem` takes the single-certificate one only.
 - **Certificate id** (`PeerId`) — SHA-256 of the certificate's DER encoding. Canonical text
   `sha256:<64 lowercase hex>` (`openssl x509 -outform DER | sha256sum` gives the hex).
@@ -842,8 +855,9 @@ For peers in other languages. All files are UTF-8 with LF line endings.
 
 ```rust
 #[non_exhaustive] pub enum PeerError { InvalidId, Certificate, Tls, DigestNotAllowed(Digest), Policy(String),
-    TrustPattern, NotWaiting, AlreadyAccepted, Path, Unsupported, Pairing(pair::PairingError), Io(io::Error),
+    TrustPattern, NotWaiting, AlreadyAccepted, Unsupported, Pairing(pair::PairingError), Io(io::Error),
     CaFile { path: Option<PathBuf>, certificate: Option<usize>, read: Option<io::Error> } }
+// From<io::Error> (Io), From<PairingError>, From<coqui_peer::Error>
 impl PeerError { pub fn refusal(&self) -> Option<Refusal>; pub fn pair_refusal(&self) -> Option<pair::PairRefusal>; }
 #[non_exhaustive] pub enum Refusal {      // Copy, Eq, Hash, Display, std::error::Error
     NotPinned,         // matches no fixed pin

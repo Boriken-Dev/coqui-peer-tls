@@ -9,6 +9,7 @@ use support::configs::{
     server_config_without_client_auth_with,
 };
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Addressed, Identity, PeerError, Pins, Policy, TlsVersion, Trust, TrustStore, TrustStoreExt,
     asynch,
@@ -56,17 +57,15 @@ fn policy(version: TlsVersion) -> Policy {
     policy
 }
 
-fn store() -> (tempfile::TempDir, TrustStore) {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
-    (directory, store)
+fn store() -> TrustStore {
+    TrustStore::open(Memory::default())
 }
 
 /// A server trusting the clients its store accepted refuses a client removed from it, even
 /// though the client remembers the session it had.
 async fn server_refuses_a_removed_client(version: TlsVersion) {
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
-    let (_directory, peers) = store();
+    let peers = store();
     let id = peers.accept_certificate(client.certificate_der()).unwrap();
     let policy = policy(version);
     let trust = Trust::Pinned(Pins::store(peers.clone()));
@@ -86,7 +85,7 @@ async fn server_refuses_a_removed_client(version: TlsVersion) {
     assert_eq!(accepted.unwrap(), HandshakeKind::Full);
     assert_eq!(dialed.unwrap(), HandshakeKind::Full);
 
-    assert!(peers.remove(&id).unwrap());
+    assert_eq!(peers.remove(&id).unwrap(), [id]);
     let (accepted, _) = link(&server_config, &client_config).await;
     assert!(
         accepted.is_err(),
@@ -99,7 +98,7 @@ async fn server_refuses_a_removed_client(version: TlsVersion) {
 /// though it remembers the session it had.
 async fn client_refuses_a_removed_server(version: TlsVersion) {
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
-    let (_directory, peers) = store();
+    let peers = store();
     let id = peers.accept_certificate(server.certificate_der()).unwrap();
     let policy = policy(version);
     let client_pin = Trust::Pinned(Pins::fixed([client.fingerprint()]));
@@ -119,7 +118,7 @@ async fn client_refuses_a_removed_server(version: TlsVersion) {
     assert_eq!(accepted.unwrap(), HandshakeKind::Full);
     assert_eq!(dialed.unwrap(), HandshakeKind::Full);
 
-    assert!(peers.remove(&id).unwrap());
+    assert_eq!(peers.remove(&id).unwrap(), [id]);
     let (_, dialed) = link(&server_config, &client_config).await;
     assert!(
         dialed.is_err(),

@@ -4,6 +4,7 @@ mod support;
 
 use std::io::{self, Cursor};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Identity, PeerError, PeerIdentity, TrustStore, announce, receive_announcement,
 };
@@ -16,8 +17,7 @@ fn sender() -> Result<PeerIdentity, PeerError> {
 #[test]
 fn an_announcement_declaring_more_than_the_frame_limit_is_refused_unread() -> Result<(), PeerError>
 {
-    let directory = tempfile::tempdir().map_err(PeerError::Io)?;
-    let store = TrustStore::open(directory.path())?;
+    let store = TrustStore::open(Memory::default());
     let length = u32::try_from(coqui_peer::MAX_MESSAGE + 1).expect("fits");
     let mut stream = Cursor::new(length.to_be_bytes().to_vec());
     let refused = receive_announcement(&mut stream, &store, &sender()?);

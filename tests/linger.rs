@@ -440,6 +440,7 @@ mod pairing {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::UNIX_EPOCH;
 
+    use coqui_peer::storage::Memory;
     use coqui_peer::{read_frame, write_frame};
     use coqui_peer_tls::pair::{
         Channel, PairRefusal, Paired, Pairing, PairingDesk, PairingError, PairingJoiner, Shown,
@@ -465,7 +466,6 @@ mod pairing {
     }
 
     struct Responder {
-        _directory: tempfile::TempDir,
         identity: Identity,
         store: TrustStore,
         desk: PairingDesk,
@@ -474,9 +474,8 @@ mod pairing {
 
     fn responder() -> Responder {
         let hand = Hand::new();
-        let directory = tempfile::tempdir().unwrap();
         let store = TrustStore::builder()
-            .state_dir(directory.path())
+            .storage(Memory::default())
             .clock(hand.clock())
             .build()
             .unwrap();
@@ -486,7 +485,6 @@ mod pairing {
             .build()
             .unwrap();
         Responder {
-            _directory: directory,
             identity: Identity::generate().unwrap(),
             store,
             desk,

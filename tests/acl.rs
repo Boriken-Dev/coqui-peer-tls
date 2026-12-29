@@ -14,6 +14,7 @@ use support::configs::{
 
 use coqui_net_acl::{Acl, Action, IpNet, Rule};
 use coqui_peer::Handshake;
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Identity, PeerError, PeerId, PeerIdentity, Pins, Policy, Refusal, TlsHandshake, Trust,
     TrustStore, accept, dial,
@@ -162,8 +163,7 @@ fn a_denied_peer_is_refused_by_its_fingerprint_in_any_spelling() -> Result<(), P
 
 #[test]
 fn a_client_the_list_denies_is_never_recorded_as_waiting() -> Result<(), PeerError> {
-    let directory = tempfile::tempdir().map_err(PeerError::Io)?;
-    let store = TrustStore::open(directory.path())?;
+    let store = TrustStore::open(Memory::default());
     let identity = Identity::generate()?;
     let client = Identity::generate()?;
     let policy = policy(
@@ -295,8 +295,7 @@ fn a_policy_checks_an_address_before_any_handshake() {
 #[test]
 fn a_verifier_for_one_connection_records_waiting_entries_under_its_source() -> Result<(), PeerError>
 {
-    let directory = tempfile::tempdir().map_err(PeerError::Io)?;
-    let store = TrustStore::open(directory.path())?;
+    let store = TrustStore::open(Memory::default());
     let identity = Identity::generate()?;
     let client = Identity::generate()?;
     let source: SocketAddr = "192.0.2.7:4000".parse().expect("an address");

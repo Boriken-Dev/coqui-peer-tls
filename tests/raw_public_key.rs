@@ -11,6 +11,7 @@ use support::configs::{
 
 use coqui_peer::Established;
 use coqui_peer::Handshake;
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     CertificateType, CipherProfile, Identity, KeyAlgorithm, PeerError, Pins, Policy, Refusal,
     TlsHandshake, Trust, TrustStore, TrustStoreExt,
@@ -298,8 +299,7 @@ fn trust_that_needs_a_certificate_is_refused_for_raw_keys() {
 
 #[test]
 fn a_store_pins_raw_keys_records_a_stranger_and_accepts_it_by_its_key() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let policy = raw();
     let store_trust = Trust::Pinned(Pins::store(store.clone()));
@@ -347,8 +347,7 @@ fn a_store_pins_raw_keys_records_a_stranger_and_accepts_it_by_its_key() {
 
 #[test]
 fn a_stored_certificate_does_not_admit_a_raw_key_and_a_stored_key_not_a_certificate() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     store.accept_certificate(client.certificate_der()).unwrap();
     let store_trust = Trust::Pinned(Pins::store(store.clone()));
@@ -361,8 +360,7 @@ fn a_stored_certificate_does_not_admit_a_raw_key_and_a_stored_key_not_a_certific
     assert_eq!(refusal(&outcome.server), Some(Refusal::NotAccepted));
 
     // And the other way: an accepted key is no certificate.
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     store.accept_public_key(client.public_key_der()).unwrap();
     let store_trust = Trust::Pinned(Pins::store(store));
     let x509 = Policy::modern();
@@ -508,9 +506,8 @@ mod pairing {
 
     #[test]
     fn an_invitation_pairs_raw_keys_and_a_reconnect_is_by_the_stored_pin() {
-        let (server_dir, client_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let server_store = TrustStore::open(server_dir.path()).unwrap();
-        let client_store = TrustStore::open(client_dir.path()).unwrap();
+        let server_store = TrustStore::open(Memory::default());
+        let client_store = TrustStore::open(Memory::default());
         let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
         let desk = PairingDesk::builder().random(random()).build().unwrap();
         let mut config = PairConfig::default();
@@ -603,8 +600,7 @@ mod pairing {
 
     #[test]
     fn a_rotation_announces_the_successor_by_its_key() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = TrustStore::open(directory.path()).unwrap();
+        let store = TrustStore::open(Memory::default());
         let (current, successor) = (Identity::generate().unwrap(), Identity::generate().unwrap());
         store.accept_public_key(current.public_key_der()).unwrap();
         let mut wire = Vec::new();

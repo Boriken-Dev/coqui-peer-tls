@@ -125,7 +125,6 @@ pub coqui_peer_tls::PeerError::InvalidId
 pub coqui_peer_tls::PeerError::Io(core::io::error::Error)
 pub coqui_peer_tls::PeerError::NotWaiting
 pub coqui_peer_tls::PeerError::Pairing(coqui_peer::pair::PairingError)
-pub coqui_peer_tls::PeerError::Path
 pub coqui_peer_tls::PeerError::Policy(alloc::string::String)
 pub coqui_peer_tls::PeerError::Tls
 pub coqui_peer_tls::PeerError::TrustPattern
@@ -137,6 +136,8 @@ impl core::convert::From<coqui_peer::error::Error> for coqui_peer_tls::PeerError
 pub fn coqui_peer_tls::PeerError::from(coqui_peer::error::Error) -> Self
 impl core::convert::From<coqui_peer::pair::PairingError> for coqui_peer_tls::PeerError
 pub fn coqui_peer_tls::PeerError::from(coqui_peer::pair::PairingError) -> Self
+impl core::convert::From<core::io::error::Error> for coqui_peer_tls::PeerError
+pub fn coqui_peer_tls::PeerError::from(core::io::error::Error) -> Self
 impl core::error::Error for coqui_peer_tls::PeerError
 pub fn coqui_peer_tls::PeerError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Display for coqui_peer_tls::PeerError
@@ -302,10 +303,11 @@ pub struct coqui_peer_tls::Identity
 impl coqui_peer_tls::Identity
 pub fn coqui_peer_tls::Identity::builder() -> coqui_peer_tls::IdentityBuilder
 pub fn coqui_peer_tls::Identity::generate() -> core::result::Result<Self, coqui_peer_tls::PeerError>
-pub fn coqui_peer_tls::Identity::open_or_create(&std::path::Path) -> core::result::Result<Self, coqui_peer_tls::PeerError>
+pub fn coqui_peer_tls::Identity::open_or_create<S: coqui_peer::storage::Storage + ?core::marker::Sized>(&S, &str) -> core::result::Result<Self, coqui_peer_tls::PeerError>
 impl coqui_peer_tls::Identity
 pub fn coqui_peer_tls::Identity::certificate_chain(&self) -> alloc::vec::Vec<rustls_pki_types::CertificateDer<'static>>
 pub fn coqui_peer_tls::Identity::certificate_der(&self) -> &[u8]
+pub fn coqui_peer_tls::Identity::create<S: coqui_peer::storage::Storage + ?core::marker::Sized>(&self, &S, &str) -> core::result::Result<bool, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Identity::fingerprint(&self) -> coqui_peer::id::PeerId
 pub fn coqui_peer_tls::Identity::from_pem(&str) -> core::result::Result<Self, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Identity::from_pem_chain(&str) -> core::result::Result<Self, coqui_peer_tls::PeerError>
@@ -315,9 +317,8 @@ pub fn coqui_peer_tls::Identity::private_key_der(&self) -> rustls_pki_types::Pri
 pub fn coqui_peer_tls::Identity::public_key_der(&self) -> &[u8]
 pub fn coqui_peer_tls::Identity::public_key_fingerprint(&self) -> coqui_peer::id::PeerId
 pub fn coqui_peer_tls::Identity::raw_peer_identity(&self) -> coqui_peer_tls::PeerIdentity
-pub fn coqui_peer_tls::Identity::read(&std::path::Path) -> core::result::Result<core::option::Option<Self>, coqui_peer_tls::PeerError>
+pub fn coqui_peer_tls::Identity::read<S: coqui_peer::storage::Storage + ?core::marker::Sized>(&S, &str) -> core::result::Result<core::option::Option<Self>, coqui_peer_tls::PeerError>
 pub fn coqui_peer_tls::Identity::to_pem(&self) -> core::result::Result<alloc::string::String, coqui_peer_tls::PeerError>
-pub fn coqui_peer_tls::Identity::write_new(&self, &std::path::Path) -> core::result::Result<(), coqui_peer_tls::PeerError>
 impl coqui_peer_tls::Identity
 pub fn coqui_peer_tls::Identity::renew_before(&self, core::time::Duration) -> bool
 pub fn coqui_peer_tls::Identity::renew_before_at(&self, core::time::Duration, std::time::SystemTime) -> bool

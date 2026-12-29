@@ -15,6 +15,7 @@ use support::configs::{
 };
 
 use coqui_peer::Handshake;
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Identity, PeerError, PeerId, PeerIdentity, Pins, Policy, Refusal, TlsHandshake, Trust, accept,
     dial,
@@ -271,18 +272,17 @@ fn a_chained_identity_keeps_the_leaf_fingerprint_and_its_intermediates() {
 }
 
 #[test]
-fn a_chained_identity_file_reads_back_with_its_chain() {
+fn a_chained_identity_reads_back_from_a_storage_with_its_chain() {
     let chain = Chain::new();
     let identity = Identity::from_pem_chain(&chain.pem()).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("identity.pem");
-    identity.write_new(&path).unwrap();
-    let read = Identity::read(&path).unwrap().unwrap();
+    let storage = Memory::default();
+    assert!(identity.create(&storage, "identity.pem").unwrap());
+    let read = Identity::read(&storage, "identity.pem").unwrap().unwrap();
     assert_eq!(read.fingerprint(), identity.fingerprint());
     let intermediates: Vec<&[u8]> = read.intermediates_der().collect();
     assert_eq!(intermediates, vec![chain.intermediate.der().as_ref()]);
-    // An existing chained file is opened, not replaced by a generated identity.
-    let opened = Identity::open_or_create(&path).unwrap();
+    // A chained record that is there is opened, not replaced by a generated identity.
+    let opened = Identity::open_or_create(&storage, "identity.pem").unwrap();
     assert_eq!(opened.fingerprint(), identity.fingerprint());
     assert_eq!(opened.intermediates_der().len(), 1);
 }

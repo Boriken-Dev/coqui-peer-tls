@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use support::configs::{TrustVerifiers, client_config, server_config};
 
+use coqui_peer::storage::{Memory, Storage as _};
 use coqui_peer_tls::{
     Addressed, CaPolicy, Identity, PeerId, Pins, Trust, TrustStore, accept, dial,
 };
@@ -106,8 +107,7 @@ fn a_wrong_pin_refuses_the_handshake_on_either_side() {
 
 #[test]
 fn an_unknown_peer_that_proved_its_key_waits_and_is_let_in_once_accepted() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let trust = Trust::Pinned(Pins::store(store.clone()));
 
@@ -217,31 +217,16 @@ fn an_identity_file_with_a_chain_is_refused() {
 }
 
 #[test]
-fn identities_are_created_once_and_kept_private() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("nested").join("identity.pem");
-    let first = Identity::open_or_create(&path).unwrap();
-    assert_eq!(
-        Identity::open_or_create(&path).unwrap().fingerprint(),
-        first.fingerprint()
-    );
-    let text = std::fs::read_to_string(&path).unwrap();
+fn an_identity_is_kept_as_pem_and_shown_without_its_key() {
+    let storage = Memory::default();
+    let first = Identity::open_or_create(&storage, "identity.pem").unwrap();
+    let record = storage.read("identity.pem").unwrap().unwrap();
+    let text = core::str::from_utf8(&record).unwrap();
+    assert_eq!(text, first.to_pem().unwrap());
     assert!(text.starts_with("-----BEGIN CERTIFICATE-----\n"));
     assert!(text.contains("-----BEGIN PRIVATE KEY-----\n"));
     assert!(!text.contains('\r'));
     assert!(!format!("{first:?}").contains("PRIVATE"));
-    assert!(
-        first.write_new(&path).is_err(),
-        "an identity is never replaced"
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
 }
 
 fn ca() -> (String, Issuer<'static, KeyPair>) {

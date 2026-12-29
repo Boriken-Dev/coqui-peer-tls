@@ -47,7 +47,7 @@ fips = ["aws-lc", "rustls/fips"]
 [dependencies]
 # The peer id, trust store, pairing and handshake this crate is the TLS method of. Alpha: the
 # family's crates are released together, at exact versions.
-coqui-peer = { version = "=0.0.0-alpha.1", git = "https://github.com/Boriken-Dev/coqui-peer", rev = "51447094f485bf2a715939d76c6d8c3d1cddaa9b" }
+coqui-peer = { version = "=0.0.0-alpha.1", git = "https://github.com/Boriken-Dev/coqui-peer", rev = "9e9f20669ce15b90265617901d583bc831ad446d" }
 # TLS. Pre-1.0: rustls's current release line; the ring provider is passed explicitly. TLS 1.2
 # is rustls's own code (no dependency); a policy chooses whether it is offered.
 rustls = { version = "0.23.27", default-features = false, features = ["std", "ring", "tls12"] }
@@ -73,7 +73,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 rustls-platform-verifier = { version = "0.7.1", default-features = false, optional = true }
 
 [dev-dependencies]
-# Temporary identity and store directories.
+# Identities kept in files, in tests.
+coqui-peer = { version = "=0.0.0-alpha.1", git = "https://github.com/Boriken-Dev/coqui-peer", rev = "9e9f20669ce15b90265617901d583bc831ad446d", features = ["folder"] }
+# Temporary directories for the tests that keep records or CA certificates in files.
 tempfile = "3"
 # Certificate chains and CAs in tests.
 rcgen = "0.14"
@@ -86,3 +88,5 @@ x509-parser = "0.18"
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "io-util", "time"] }
 # A QUIC host, which takes a server configuration per connection.
 quinn = { version = "0.11.9", default-features = false, features = ["rustls-ring", "runtime-tokio"] }
+# What a storage hands a record in, for the storages the tests write.
+zeroize = { version = "1", default-features = false, features = ["alloc"] }

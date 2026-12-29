@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::thread;
 use support::configs::{TrustVerifiers, client_config_with, server_config_with};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     CaPolicy, Identity, Pins, Policy, Trust, TrustStore, accept, crypto_provider, dial,
 };
@@ -112,7 +113,7 @@ fn genuine(client: &Identity, policy: &Policy) -> ClientConfig {
 fn stolen_certificate_is_not_recorded(policy: &Policy, versions: Versions<'_>) {
     for with_ca in [false, true] {
         let directory = tempfile::tempdir().unwrap();
-        let store = TrustStore::open(directory.path()).unwrap();
+        let store = TrustStore::open(Memory::default());
         let (ca, _) = ca_file(directory.path());
         let (server, victim) = (Identity::generate().unwrap(), Identity::generate().unwrap());
         let trust = trust(&store, with_ca.then_some(ca.as_path()));
@@ -125,7 +126,7 @@ fn stolen_certificate_is_not_recorded(policy: &Policy, versions: Versions<'_>) {
 fn genuine_unknown_client_is_recorded(policy: &Policy) {
     for with_ca in [false, true] {
         let directory = tempfile::tempdir().unwrap();
-        let store = TrustStore::open(directory.path()).unwrap();
+        let store = TrustStore::open(Memory::default());
         let (ca, _) = ca_file(directory.path());
         let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
         let trust = trust(&store, with_ca.then_some(ca.as_path()));
@@ -151,7 +152,7 @@ fn a_genuine_unknown_client_is_recorded_after_its_signature_verifies() {
 #[test]
 fn a_ca_trusted_client_beside_pins_connects_and_is_not_recorded() {
     let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (ca, issuer) = ca_file(directory.path());
     let (server, client) = (Identity::generate().unwrap(), ca_signed(&issuer));
     let trust = trust(&store, Some(&ca));

@@ -10,6 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use support::configs::{client_config, server_config};
 
+use coqui_peer::storage::Memory;
 use coqui_peer::{DriveError, MessageTransport, Method, drive_messages, drive_stream};
 use coqui_peer_tls::{Identity, Pins, Refusal, Tls, Trust, TrustStore};
 
@@ -92,8 +93,7 @@ fn the_same_handshake_runs_over_messages() {
 
 #[test]
 fn an_unpinned_peer_is_refused_and_a_proven_one_waits_under_its_source() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (client, server) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let server_trust = Trust::Pinned(Pins::store(store.clone()));
     let tls = method(&client, &server, &pinned(&server), &server_trust);

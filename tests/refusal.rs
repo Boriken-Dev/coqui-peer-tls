@@ -6,6 +6,7 @@ mod support;
 use std::sync::Arc;
 use support::configs::{TrustVerifiers, client_config, server_config};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Addressed, Identity, PeerError, Pins, Refusal, Trust, TrustStore, TrustStoreExt, asynch,
 };
@@ -83,8 +84,7 @@ fn each_verifier_refuses_with_a_typed_reason() {
         Refusal::ChainWhenPinned
     );
 
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     store.accept_certificate(known.certificate_der()).unwrap();
     let trust = Trust::Pinned(Pins::store(store));
     assert_eq!(
@@ -179,8 +179,7 @@ async fn the_refusing_side_reads_the_refusal_from_its_error() {
     assert_eq!(dialed.unwrap_err().refusal(), None);
 
     // The client does not know the server, which the client's store has not accepted.
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (accepted, dialed) = link(
         server_config(&server, &pinned(&client), &[ALPN]).unwrap(),
         client_config(&client, &Trust::Pinned(Pins::store(store)), &[ALPN]).unwrap(),
@@ -190,8 +189,7 @@ async fn the_refusing_side_reads_the_refusal_from_its_error() {
     assert_eq!(accepted.unwrap_err().refusal(), None);
 
     // A server with a store records the unknown client that proved its key, and refuses it.
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
+    let store = TrustStore::open(Memory::default());
     let (accepted, _) = link(
         server_config(&server, &Trust::Pinned(Pins::store(store.clone())), &[ALPN]).unwrap(),
         client_config(&client, &pinned(&server), &[ALPN]).unwrap(),

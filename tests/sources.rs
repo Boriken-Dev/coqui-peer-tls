@@ -8,15 +8,14 @@ use std::thread;
 use std::time::Duration;
 use support::configs::{accept_from, client_config, server_config, server_config_with};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Addressed, Identity, Pins, Policy, Trust, TrustStore, TrustStoreExt, WaitingLimits, accept,
     dial,
 };
 
-fn store() -> (tempfile::TempDir, TrustStore) {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::open(directory.path()).unwrap();
-    (directory, store)
+fn store() -> TrustStore {
+    TrustStore::open(Memory::default())
 }
 
 fn record(store: &TrustStore, identity: &Identity, source: &str) {
@@ -26,11 +25,10 @@ fn record(store: &TrustStore, identity: &Identity, source: &str) {
 
 #[test]
 fn one_source_filling_its_cap_does_not_block_another() {
-    let directory = tempfile::tempdir().unwrap();
     // coqui-peer refuses a newcomer at a full source and spaces one source's records by default; this asks for the
     // replacing, unspaced behaviour the test is about.
     let store = TrustStore::builder()
-        .state_dir(directory.path())
+        .storage(Memory::default())
         .limits({
             let mut value = WaitingLimits::default();
             value.per_source = 2;
@@ -74,7 +72,7 @@ fn one_source_filling_its_cap_does_not_block_another() {
 
 #[test]
 fn the_rerecord_interval_holds_per_source() {
-    let (_directory, store) = store();
+    let store = store();
     let identity = Identity::generate().unwrap();
     record(&store, &identity, "192.0.2.1:1000");
     store.remove(&identity.fingerprint()).unwrap();
@@ -91,7 +89,7 @@ fn the_rerecord_interval_holds_per_source() {
 
 #[test]
 fn the_recorded_address_is_the_one_the_client_connected_from() {
-    let (_directory, store) = store();
+    let store = store();
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let trust = Trust::Pinned(Pins::store(store.clone()));
     let config = Arc::new(server_config(&server, &trust, &[]).unwrap());
@@ -116,7 +114,7 @@ fn the_recorded_address_is_the_one_the_client_connected_from() {
 
 #[test]
 fn accept_from_records_the_address_it_is_given() {
-    let (_directory, store) = store();
+    let store = store();
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let trust = Trust::Pinned(Pins::store(store.clone()));
     let config = Arc::new(
@@ -141,7 +139,7 @@ fn accept_from_records_the_address_it_is_given() {
 
 #[tokio::test]
 async fn async_accept_from_records_the_address_it_is_given() {
-    let (_directory, store) = store();
+    let store = store();
     let (server, client) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     let trust = Trust::Pinned(Pins::store(store.clone()));
     let server_config = Arc::new(server_config(&server, &trust, &[]).unwrap());

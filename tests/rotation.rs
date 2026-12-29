@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use support::configs::{client_config, server_config};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{
     Clock, Identity, PeerError, PeerId, PeerIdentity, Pins, Refusal, RotationEvent,
     RotationOptions, Trust, TrustStore, TrustStoreExt, accept, announce, asynch, dial,
@@ -40,14 +41,12 @@ impl Hand {
     }
 }
 
-fn store(hand: &Hand) -> (tempfile::TempDir, TrustStore) {
-    let directory = tempfile::tempdir().unwrap();
-    let store = TrustStore::builder()
-        .state_dir(directory.path())
+fn store(hand: &Hand) -> TrustStore {
+    TrustStore::builder()
+        .storage(Memory::default())
         .clock(hand.clock())
         .build()
-        .unwrap();
-    (directory, store)
+        .unwrap()
 }
 
 /// Serves one connection with `config`; `then` runs on the accepted stream.
@@ -103,7 +102,7 @@ fn handshake(
 #[test]
 fn a_client_rotates_and_its_old_certificate_retires() {
     let hand = Hand::new();
-    let (_directory, store) = store(&hand);
+    let store = store(&hand);
     let server = Identity::generate().unwrap();
     let (old, new) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     store.accept_certificate(old.certificate_der()).unwrap();
@@ -151,9 +150,8 @@ fn a_client_rotates_and_its_old_certificate_retires() {
 #[test]
 fn a_successor_waits_for_approval_when_the_store_requires_it() {
     let hand = Hand::new();
-    let (_directory, _) = store(&hand);
     let store = TrustStore::builder()
-        .state_dir(_directory.path())
+        .storage(Memory::default())
         .clock(hand.clock())
         .rotation({
             let mut value = RotationOptions::default();
@@ -183,7 +181,7 @@ fn a_successor_waits_for_approval_when_the_store_requires_it() {
 #[test]
 fn a_server_rotates_towards_a_client_that_pins_it() {
     let hand = Hand::new();
-    let (_directory, client_store) = store(&hand);
+    let client_store = store(&hand);
     let client = Identity::generate().unwrap();
     let (old, new) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     client_store
@@ -233,7 +231,7 @@ fn a_server_rotates_towards_a_client_that_pins_it() {
 #[test]
 fn an_announcement_from_a_peer_that_is_not_accepted_is_refused() {
     let hand = Hand::new();
-    let (_directory, store) = store(&hand);
+    let store = store(&hand);
     let server = Identity::generate().unwrap();
     let (sender, successor) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     // The server takes anyone here, so only the store can refuse the announcement.
@@ -278,7 +276,7 @@ fn renewal_is_due_within_the_margin() {
 #[tokio::test]
 async fn an_async_announcement_is_recorded() {
     let hand = Hand::new();
-    let (_directory, store) = store(&hand);
+    let store = store(&hand);
     let server = Identity::generate().unwrap();
     let (old, new) = (Identity::generate().unwrap(), Identity::generate().unwrap());
     store.accept_certificate(old.certificate_der()).unwrap();
@@ -311,9 +309,8 @@ async fn an_async_announcement_is_recorded() {
 #[test]
 fn a_client_that_requires_approval_records_the_servers_proof_and_waits() {
     let hand = Hand::new();
-    let (_directory, _) = store(&hand);
     let client_store = TrustStore::builder()
-        .state_dir(_directory.path())
+        .storage(Memory::default())
         .clock(hand.clock())
         .rotation({
             let mut value = RotationOptions::default();

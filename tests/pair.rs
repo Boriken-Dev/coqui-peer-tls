@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 use support::configs::{client_config, server_config};
 
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::pair::{
     CodeAlphabet, PairRefusal, Paired, Pairing, PairingCode, PairingDesk, PairingError, Pin,
     PinRole, Shown,
@@ -46,20 +47,17 @@ impl Hand {
 
 /// One device: an identity and a trust store.
 struct Device {
-    _directory: tempfile::TempDir,
     identity: Identity,
     store: TrustStore,
 }
 
 fn device(hand: &Hand) -> Device {
-    let directory = tempfile::tempdir().unwrap();
     let store = TrustStore::builder()
-        .state_dir(directory.path())
+        .storage(Memory::default())
         .clock(hand.clock())
         .build()
         .unwrap();
     Device {
-        _directory: directory,
         identity: Identity::generate().unwrap(),
         store,
     }
