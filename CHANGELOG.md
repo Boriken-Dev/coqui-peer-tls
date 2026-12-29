@@ -61,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Breaking: an identity is kept in the application's storage.** `Identity::read(storage, name)`,
+  `Identity::create(storage, name)` and `Identity::open_or_create(storage, name)` take a
+  `coqui_peer::storage::Storage` and a record's name in place of a path. `create` replaces `write_new` and
+  returns `false`, not an error, when a record is there. A storage's error arrives unchanged in
+  `PeerError::Io`, and a record that is not UTF-8 is `PeerError::Certificate`. For files as before, turn on
+  coqui-peer's feature `folder`: `Folder::of_file(path)?` gives the storage and the name, and the file is the
+  same byte for byte. `PeerError` converts from `std::io::Error`, and `PeerError::Path` is gone.
 - **`accept`, `accept_with` and the pairing functions read a connection they refused on before
   dropping it**, so they return up to 1 second later when the peer does not close. A server for
   many strangers runs them on a thread or task per connection, or takes the stream back with
@@ -68,7 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Breaking: `asynch::accept` and `asynch::accept_with` need the tokio runtime's timer**
   (`enable_time` or `enable_all`), which they use when they refuse a peer: without it they panic at
   the first connection.
-- **Breaking: `PeerError::WeakDigest` is `PeerError::DigestNotAllowed(Digest)`**, which names the digest a fingerprint was made with when it is outside the allowed set. `Digest::Md5` pins are matched when a policy lists `md5` in `pin_digests` (no preset does, so the default is unchanged: an MD5 pin is refused by `check_pin` and a build), and `Policy::parse_pin(text)` reads a pin's text with `pin_digests` as the digests it may use. `coqui-peer`, `coqui-net-acl` and `coqui-builder` are at revisions 5144709, c8e7f7c and c51fa94.
+- **Breaking: `PeerError::WeakDigest` is `PeerError::DigestNotAllowed(Digest)`**, which names the digest a fingerprint was made with when it is outside the allowed set. `Digest::Md5` pins are matched when a policy lists `md5` in `pin_digests` (no preset does, so the default is unchanged: an MD5 pin is refused by `check_pin` and a build), and `Policy::parse_pin(text)` reads a pin's text with `pin_digests` as the digests it may use. `coqui-peer`, `coqui-net-acl` and `coqui-builder` are at revisions 9e9f206, c8e7f7c and c51fa94.
 - **Breaking: the text form of `Policy` is read through coqui-builder.** The `serde` feature reads
   `Policy` through it and never writes one.
   The flat `waiting_per_source`, `waiting_total` and `waiting_rerecord_secs` are the table `waiting`

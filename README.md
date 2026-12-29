@@ -44,7 +44,7 @@ and the sans-IO handshake trait; this crate adds X.509 and rustls. See the
   the channel (browsers over `wss://` and WebTransport); short-lived identities for
   WebTransport's `serverCertificateHashes`.
 - Nothing installs a process-wide crypto provider, and nothing reads a file or the environment
-  unless you give it a path.
+  unless you give it a path: an identity is a record of the storage you give.
 
 ## Installation
 
@@ -71,13 +71,15 @@ already uses.
 
 ## Quick start
 
-Dial a peer you pinned, with an identity read from a file:
+Dial a peer you pinned, with an identity of your storage:
 
 ```rust,no_run
 use std::sync::Arc;
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{Alpn, ClientBuilder, Identity, Pins, Trust, dial};
 
-let me = Identity::read("identity.pem".as_ref())?.expect("an identity file");
+let storage = Memory::default(); // your own `Storage`, or files: see "Keeping an identity"
+let me = Identity::read(&storage, "identity.pem")?.ok_or("no identity yet")?;
 let trust = Trust::Pinned(Pins::fixed([
     "sha256:630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd".parse()?,
 ]));
@@ -218,9 +220,11 @@ on a resumed session, so a peer removed from the trust store could reconnect on 
 held. TLS 1.0, 1.1 and non-AEAD suites cannot be offered; MD5 pins are never accepted.
 
 ```rust,no_run
+use coqui_peer::storage::Memory;
 use coqui_peer_tls::{Alpn, ClientAuth, Digest, Identity, Policy, ServerBuilder, Trust};
 
-let identity = Identity::read("identity.pem".as_ref())?.expect("an identity file");
+let storage = Memory::default(); // or your own
+let identity = Identity::read(&storage, "identity.pem")?.ok_or("no identity yet")?;
 let mut policy = Policy::default();
 policy.pin_digests.push(Digest::Sha1);
 policy.waiting.per_source = 4;
@@ -310,6 +314,25 @@ consumer with its own default profile reads a document over it with `Policy::des
 which merges the document into the base key by key, a table such as `waiting` included, and makes
 an access list's fingerprints canonical. Committed examples for
 every preset are in the repository's `tests/vectors/policy/`.
+
+## Keeping an identity
+
+The application says where an identity is kept, by giving a `coqui_peer::storage::Storage`: its own
+database or key store, memory, or files with `Folder` (coqui-peer's feature `folder`, which this crate
+leaves off). The record is PEM: the certificate, then its key.
+
+```rust
+use coqui_peer::storage::Memory;
+use coqui_peer_tls::Identity;
+
+# #[cfg(feature = "generate")] {
+let storage = Memory::default(); // or `Folder::at(state_directory)`, or your own
+let identity = Identity::open_or_create(&storage, "identity.pem")?; // made the first time
+assert!(!Identity::generate()?.create(&storage, "identity.pem")?); // a record is never replaced
+assert_eq!(Identity::read(&storage, "identity.pem")?.unwrap().fingerprint(), identity.fingerprint());
+# }
+# Ok::<(), coqui_peer_tls::PeerError>(())
+```
 
 ## A refused client
 
