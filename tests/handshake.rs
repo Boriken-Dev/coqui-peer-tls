@@ -6,6 +6,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 use support::configs::{TrustVerifiers, client_config, server_config};
 
 use coqui_peer::storage::{Memory, Storage as _};
@@ -179,6 +180,38 @@ fn a_pinned_certificate_outside_its_dates_is_refused() {
         None
     );
     assert_eq!(served.join().unwrap(), None);
+}
+
+/// A caller tells its user the date, so that a wrong clock can be told from an old certificate.
+#[test]
+fn a_pinned_certificate_outside_its_dates_is_refused_with_the_date() {
+    const STARTS: u64 = 978_307_200;
+    const ENDS: u64 = 1_009_843_200;
+    let expired = expired_identity();
+    let verifier = pinned(expired.fingerprint())
+        .server_cert_verifier()
+        .unwrap();
+    let certificate = CertificateDer::from(expired.certificate_der().to_vec());
+    let name = ServerName::try_from("coqui-peer.invalid").unwrap();
+    let at = |seconds| UnixTime::since_unix_epoch(Duration::from_secs(seconds));
+    let refused = |time| match verifier.verify_server_cert(&certificate, &[], &name, &[], time) {
+        Err(rustls::Error::InvalidCertificate(error)) => error,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        refused(at(STARTS - 1)),
+        rustls::CertificateError::NotValidYetContext {
+            time: at(STARTS - 1),
+            not_before: at(STARTS),
+        }
+    );
+    assert_eq!(
+        refused(at(ENDS + 1)),
+        rustls::CertificateError::ExpiredContext {
+            time: at(ENDS + 1),
+            not_after: at(ENDS),
+        }
+    );
 }
 
 #[test]
